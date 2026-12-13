@@ -1,0 +1,61 @@
+{
+  "name": "agent-orchestra",
+  "displayName": "Agent Orchestra",
+  "description": "Run and monitor Agent Orchestra pipelines (planner -> dev -> QA -> security -> reviewer) driven through external agent CLIs, from VS Code.",
+  "version": "0.1.0",
+  "publisher": "team-agent-orchestra",
+  "license": "MIT",
+  "engines": {
+    "vscode": "^1.85.0"
+  },
+  "categories": [
+    "Other"
+  ],
+  "activationEvents": [
+    "onCommand:agentOrchestra.openDashboard",
+    "onCommand:agentOrchestra.runTask",
+    "onCommand:agentOrchestra.doctor",
+    "onCommand:agentOrchestra.configureEndpoint"
+  ],
+  "main": "./extension.js",
+  "contributes": {
+    "commands": [
+      {
+        "command": "agentOrchestra.openDashboard",
+        "title": "Agent Orchestra: Open Dashboard"
+      },
+      {
+        "command": "agentOrchestra.runTask",
+        "title": "Agent Orchestra: Run Task"
+      },
+      {
+        "command": "agentOrchestra.doctor",
+        "title": "Agent Orchestra: Doctor (detect agent CLIs)"
+      },
+      {
+        "command": "agentOrchestra.configureEndpoint",
+        "title": "Agent Orchestra: Configure Endpoint (OpenAI-compatible / Anthropic)"
+      }
+    ],
+    "configuration": {
+      "title": "Agent Orchestra",
+      "properties": {
+        "agentOrchestra.cliPath": {
+          "type": "string",
+          "default": "orchestra",
+          "description": "Path or command name of the orchestra binary."
+        },
+        "agentOrchestra.port": {
+          "type": "number",
+          "default": 8765,
+          "description": "Port for `orchestra serve` (dashboard + API)."
+        },
+        "agentOrchestra.project": {
+          "type": "string",
+          "default": "",
+          "description": "Extra --project argument for orchestra commands (empty = workspace folder)."
+        }
+      }
+    }
+  }
+}

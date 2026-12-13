@@ -1,0 +1,49 @@
+name: CI
+
+on:
+  push:
+    branches: [main]
+  pull_request:
+
+jobs:
+  test:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+
+      - name: Install Rust (stable, incl. rustfmt for the desktop parse check)
+        uses: dtolnay/rust-toolchain@stable
+        with:
+          components: rustfmt
+
+      - name: Unit tests
+        run: cargo test
+
+      - name: Release build
+        run: cargo build --release
+
+      - name: CLI smoke (doctor lists every adapter)
+        run: |
+          ./target/release/orchestra doctor | tee doctor.txt
+          grep -q "opencode" doctor.txt
+          grep -q "fake" doctor.txt
+
+      - name: Fake end-to-end pipeline (no model calls)
+        run: |
+          TMP="$(mktemp -d)"
+          ./target/release/orchestra init --project "$TMP"
+          ./target/release/orchestra run "CI smoke task" --project "$TMP" --fake
+          grep -q "QA: PASS" "$TMP/docs/handoffs/ci-smoke-task.md"
+          grep -q "SECURITY: PASS" "$TMP/docs/handoffs/ci-smoke-task.md"
+          grep -q "REVIEW: APPROVE" "$TMP/docs/handoffs/ci-smoke-task.md"
+
+      - name: JavaScript syntax + manifest validation
+        run: |
+          node --check web/app.js
+          node --check vscode-extension/extension.js
+          python3 -m json.tool vscode-extension/package.json >/dev/null
+          python3 -m json.tool desktop/src-tauri/tauri.conf.json >/dev/null
+          python3 -m json.tool agents.example.json >/dev/null
+
+      - name: Desktop shell parses (full Tauri build needs OS webview libs; see desktop/README.md)
+        run: rustfmt --edition 2021 --emit stdout desktop/src-tauri/src/main.rs >/dev/null

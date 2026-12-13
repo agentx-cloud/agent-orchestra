@@ -1,0 +1,28 @@
+<!doctype html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<title>Agent Orchestra</title>
+<style>
+  body { font-family: system-ui, sans-serif; background: #0f1115; color: #e6e9ef; padding: 32px; }
+  code { background: #171a21; padding: 2px 6px; border-radius: 4px; }
+</style>
+</head>
+<body>
+<h1>Agent Orchestra</h1>
+<p id="msg">Waiting for the orchestra server on <code>http://127.0.0.1:8765</code>…</p>
+<p>If this does not redirect, start it yourself in a terminal:</p>
+<pre><code>orchestra serve --port 8765</code></pre>
+<script>
+(function () {
+  var target = "http://127.0.0.1:8765/";
+  function poll() {
+    fetch(target + "api/health", { cache: "no-store" })
+      .then(function (r) { if (r.ok) { window.location.replace(target); } else { setTimeout(poll, 1000); } })
+      .catch(function () { setTimeout(poll, 1000); });
+  }
+  poll();
+})();
+</script>
+</body>
+</html>

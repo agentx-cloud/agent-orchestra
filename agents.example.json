@@ -1,0 +1,10 @@
+[
+  {
+    "id": "myagent",
+    "name": "My Agent CLI",
+    "binary": "myagent",
+    "version_arg": "--version",
+    "command": ["run", "--agent", "{agent}", "--title", "{title}", "{prompt}"],
+    "notes": "Example custom CLI. Copy to <project>/.orchestra/agents.json and adjust binary + command template to your CLI (verify with `<cli> --help`). Placeholders: {prompt} {agent} {title} {model} (a standalone {model} arg is dropped when no --model is given). Then use it like any built-in: orchestra run \"...\" --assign dev=myagent, and it shows up in doctor/dashboard."
+  }
+]

@@ -1,0 +1,13 @@
+[package]
+name = "agent-orchestra-desktop"
+version = "0.1.0"
+edition = "2021"
+description = "Desktop shell for Agent Orchestra (spawns the orchestra core server and loads its dashboard)"
+
+[workspace]
+
+[build-dependencies]
+tauri-build = "2"
+
+[dependencies]
+tauri = "2"

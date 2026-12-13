@@ -1,0 +1,13 @@
+[package]
+name = "agent-orchestra"
+version = "0.1.0"
+edition = "2021"
+description = "Control plane that orchestrates external agent CLIs (OpenCode, Claude Code, Codex, Antigravity, DSH) through a planner->dev->QA->security->review pipeline. Std-only core: CLI + local web server, no runtime dependencies."
+license = "MIT"
+
+[[bin]]
+name = "orchestra"
+path = "src/main.rs"
+
+[profile.release]
+opt-level = 2

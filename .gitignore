@@ -1,0 +1,7 @@
+/target
+target/
+.orchestra/
+.env.local
+node_modules/
+*.vsix
+/orchestra

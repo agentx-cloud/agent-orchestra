@@ -1,0 +1,73 @@
+<!doctype html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>Agent Orchestra</title>
+<link rel="stylesheet" href="/style.css">
+</head>
+<body>
+<header>
+  <h1>Agent Orchestra</h1>
+  <p class="sub">Control plane for external agent CLIs — planner → dev → QA → security → reviewer, with human gates. This app never pushes, deploys, or merges.</p>
+</header>
+
+<main>
+  <section class="card">
+    <h2>Agent CLIs on this machine</h2>
+    <div id="clis">Loading…</div>
+  </section>
+
+  <section class="card">
+    <h2>New run</h2>
+    <form id="new-run">
+      <textarea id="task" rows="3" placeholder="Task, e.g. Add rate limiting to the login endpoint" required></textarea>
+      <label class="row"><input type="checkbox" id="fake"> Demo mode (fake runner, no model calls — for trying the UI)</label>
+      <button type="submit">Start run</button>
+      <span id="new-run-status" class="muted"></span>
+    </form>
+    <p class="muted">Real runs use the default assignment (first available CLI) for every role. Per-role assignment (<code>--assign</code>) is available in the CLI: <code>orchestra run --assign dev=codex …</code></p>
+  </section>
+
+  <section class="card">
+    <h2>Custom endpoints (per CLI)</h2>
+    <p class="muted">Non-secret endpoint config, same store the VS Code extension and <code>orchestra endpoint</code> CLI use (<code>.orchestra/endpoints.json</code>). The API key itself stays in your shell env / project <code>.env.local</code> under the env-var name below — never typed here.</p>
+    <form id="endpoint-form">
+      <label>CLI
+        <select id="ep-cli">
+          <option value="opencode">opencode</option>
+          <option value="claude">claude</option>
+          <option value="codex" selected>codex</option>
+          <option value="cursor">cursor</option>
+          <option value="copilot">copilot</option>
+          <option value="gemini">gemini</option>
+          <option value="pi">pi</option>
+          <option value="dsh">dsh</option>
+          <option value="agy">agy (note only)</option>
+        </select>
+      </label>
+      <input id="ep-base" type="url" placeholder="Base URL, e.g. https://gateway.example.com/v1" required>
+      <input id="ep-keyenv" type="text" placeholder="API key env var name, e.g. TEAM_API_KEY">
+      <input id="ep-model" type="text" placeholder="Model id on that endpoint (optional)">
+      <button type="submit">Save endpoint</button>
+      <span id="ep-status" class="muted"></span>
+    </form>
+    <div id="ep-list" class="muted">No endpoints loaded yet.</div>
+  </section>
+
+  <section class="card">
+    <h2>Runs</h2>
+    <div id="runs">No runs yet.</div>
+  </section>
+
+  <section class="card" id="detail-card" hidden>
+    <h2>Run detail</h2>
+    <div id="detail"></div>
+    <h3>Step log</h3>
+    <pre id="log">(select a step)</pre>
+    <button id="approve" hidden>Human: approve / accept risks</button>
+  </section>
+</main>
+<script src="/app.js"></script>
+</body>
+</html>
