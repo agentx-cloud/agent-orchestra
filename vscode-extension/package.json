@@ -42,11 +42,13 @@
       "properties": {
         "agentOrchestra.cliPath": {
           "type": "string",
+          "scope": "machine",
           "default": "orchestra",
           "description": "Path or command name of the orchestra binary."
         },
         "agentOrchestra.port": {
           "type": "number",
+          "scope": "machine",
           "default": 8765,
           "description": "Port for `orchestra serve` (dashboard + API)."
         },

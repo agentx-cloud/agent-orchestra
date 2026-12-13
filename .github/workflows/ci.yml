@@ -5,22 +5,27 @@ on:
     branches: [main]
   pull_request:
 
+permissions:
+  contents: read
+
 jobs:
   test:
     runs-on: ubuntu-latest
     steps:
-      - uses: actions/checkout@v4
+      - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262 # v4
+        with:
+          persist-credentials: false
 
       - name: Install Rust (stable, incl. rustfmt for the desktop parse check)
-        uses: dtolnay/rust-toolchain@stable
+        uses: dtolnay/rust-toolchain@e3de266d830a87de7ef0d2a8fd0427848d6e58f1 # stable
         with:
           components: rustfmt
 
       - name: Unit tests
-        run: cargo test
+        run: cargo test --locked
 
       - name: Release build
-        run: cargo build --release
+        run: cargo build --release --locked
 
       - name: CLI smoke (doctor lists every adapter)
         run: |
@@ -36,6 +41,10 @@ jobs:
           grep -q "QA: PASS" "$TMP/docs/handoffs/ci-smoke-task.md"
           grep -q "SECURITY: PASS" "$TMP/docs/handoffs/ci-smoke-task.md"
           grep -q "REVIEW: APPROVE" "$TMP/docs/handoffs/ci-smoke-task.md"
+
+      - name: Secret-shaped string scan (no real secrets should ever be committed)
+        run: |
+          ! grep -RInE --exclude-dir=.git --exclude-dir=target -e 'sk-(ant-|proj-)?[A-Za-z0-9_-]{20,}' -e 'AKIA[0-9A-Z]{16}' -e '(ghp|gho|ghu|ghs|ghr)_[A-Za-z0-9]{30,}' -e 'github_pat_[A-Za-z0-9_]{20,}' -e '-----BEGIN [A-Z ]*PRIVATE KEY-----' . || { echo 'possible secret found'; exit 1; }
 
       - name: JavaScript syntax + manifest validation
         run: |

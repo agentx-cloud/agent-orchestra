@@ -205,11 +205,20 @@ pub fn child_env_for(cli: &str, endpoints: &[Endpoint], secrets: &HashMap<String
 
 /// Generate a CODEX_HOME for a Codex endpoint (user-level ~/.codex/config.toml
 /// equivalent), because Codex reads model_providers only from its config home.
-/// Copies ~/.codex/auth.json when present so an existing login keeps working
-/// for the built-in provider; custom-provider env_key auth needs no login.
+/// SECURITY: the user's ~/.codex/auth.json is deliberately NOT copied into the
+/// project tree - custom-provider `env_key` auth needs no login, and copying
+/// long-lived credentials into a shareable workspace is an unnecessary leak
+/// path (audit A3/CI-4). If a built-in-provider login is ever needed, Codex
+/// should run with the operator's real CODEX_HOME instead.
 pub fn codex_home(project: &Path, ep: &Endpoint) -> Result<PathBuf, String> {
     let home = project.join(".orchestra/codex-home");
     std::fs::create_dir_all(&home).map_err(|e| e.to_string())?;
+    // Refuse to write through a planted symlink escaping the project.
+    let canon_home = std::fs::canonicalize(&home).map_err(|e| e.to_string())?;
+    let canon_proj = std::fs::canonicalize(project).unwrap_or_else(|_| project.to_path_buf());
+    if !canon_home.starts_with(&canon_proj) {
+        return Err(format!("refusing to write codex-home outside project: {}", home.display()));
+    }
     let env_key = if ep.api_key_env.is_empty() { "TEAM_API_KEY" } else { ep.api_key_env.as_str() };
     let mut cfg = String::new();
     if !ep.model.is_empty() {
@@ -217,17 +226,11 @@ pub fn codex_home(project: &Path, ep: &Endpoint) -> Result<PathBuf, String> {
     }
     cfg.push_str("model_provider = \"team-gateway\"\n\n");
     cfg.push_str("[model_providers.team-gateway]\n");
-    cfg.push_str(&format!("name = \"Team Gateway via Agent Orchestra ({})\"\n", ep.cli));
+    cfg.push_str(&format!("name = {}\n", json_str(&format!("Team Gateway via Agent Orchestra ({})", ep.cli))));
     cfg.push_str(&format!("base_url = {}\n", json_str(&ep.base_url)));
     cfg.push_str(&format!("env_key = {}\n", json_str(env_key)));
     cfg.push_str("wire_api = \"responses\"\n");
     std::fs::write(home.join("config.toml"), cfg).map_err(|e| e.to_string())?;
-    if let Ok(home_dir) = std::env::var("HOME") {
-        let src = Path::new(&home_dir).join(".codex/auth.json");
-        if src.is_file() {
-            let _ = std::fs::copy(&src, home.join("auth.json"));
-        }
-    }
     Ok(home)
 }
 

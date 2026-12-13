@@ -113,8 +113,12 @@ SQLite state, and per-role assignment in the web UI are roadmap items.
 `GET /api/health` · `GET /api/clis` · `GET /api/runs` ·
 `POST /api/runs {task, fake?, model?}` (202 + run id; runs in a thread) ·
 `GET /api/runs/<id>` · `GET /api/runs/<id>/logs/<file>` ·
-`POST /api/runs/<id>/approve {note}`. Binds `127.0.0.1` by default — only
-change `--host` on a trusted network.
+`POST /api/runs/<id>/approve {note}`. Binds `127.0.0.1` by default. On a loopback bind the server validates
+`Host` (loopback names only) and `Origin` on mutations, caps request
+size/concurrency, and validates run IDs. Set `ORCHESTRA_API_TOKEN` to
+require an `x-orchestra-token` header on API routes (the dashboard prompts
+and stores it in localStorage) — required in order to bind any
+non-loopback `--host`, which is otherwise refused.
 
 ## Custom endpoints in the app (OpenAI-compatible / Anthropic)
 
@@ -134,12 +138,20 @@ orchestra endpoint unset codex
 #   "Agent Orchestra: Configure Endpoint (OpenAI-compatible / Anthropic)"
 ```
 
-How each CLI receives it at run time:
+Trust model (security audit): a cloned project's `.orchestra/endpoints.json`
+and `.orchestra/agents.json` are *untrusted executable config* — endpoints
+are **not applied** and custom CLIs are **refused** unless you pass
+`--trust-project-config` (CLI) or tick the dashboard trust checkbox, for
+projects you trust. Detection (`doctor`/dashboard polling) never executes
+project-configured binaries. `.env.local` keys are allowlist-filtered
+(loader variables like `LD_PRELOAD`/`NODE_OPTIONS`/`PATH` are refused).
+
+How each CLI receives it at run time (when trusted):
 
 | CLI | Applied as |
 |---|---|
 | Claude Code | Child env: `ANTHROPIC_BASE_URL` + token from the named env var (`ANTHROPIC_AUTH_TOKEN`, or `ANTHROPIC_API_KEY` if that's the name) |
-| Codex | Generated `<project>/.orchestra/codex-home/config.toml` (`model_providers.team-gateway`, `wire_api="responses"`, `env_key=…`) + `CODEX_HOME` for the child; existing `~/.codex/auth.json` copied when present |
+| Codex | Generated `<project>/.orchestra/codex-home/config.toml` (`model_providers.team-gateway`, `wire_api="responses"`, `env_key=…`) + `CODEX_HOME` for the child. Your `~/.codex/auth.json` is **never** copied into the project — custom-provider `env_key` auth needs no login |
 | OpenCode | Child env `OPENCODE_TEAM_BASE_URL` (+ alias `TEAM_GATEWAY_BASE_URL`) — reference it as `${OPENCODE_TEAM_BASE_URL}` in your project `opencode.jsonc` provider `settings.baseURL` |
 | DSH | Stored as documentation (configure custom APIs in DSH Settings; headless unsupported) |
 | Antigravity (`agy`) | Stored as a team note only — `agy` has no custom-endpoint setting |

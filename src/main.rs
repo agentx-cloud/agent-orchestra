@@ -17,7 +17,7 @@ Usage:
   orchestra run "<task>" [--project DIR] [--assign ROLE=CLI]... [--fake]
       [--model provider/model#variant] [--from-step planner|dev|qa|security|reviewer|summary]
       [--fix-rounds N] [--timeout SEC] [--skip-summary] [--dry-run]
-      [--env-file .env.local|--no-env-file] [--auto]
+      [--env-file .env.local|--no-env-file] [--auto] [--trust-project-config]
   orchestra list [--project DIR]
   orchestra show <run-id> [--project DIR]
   orchestra approve <run-id> [--note TEXT] [--project DIR]
@@ -194,6 +194,7 @@ fn cmd_run(parsed: &Parsed) -> i32 {
         dry_run: parsed.has("--dry-run"),
         skip_summary: parsed.has("--skip-summary"),
         env_file,
+        trust_project_config: parsed.has("--trust-project-config"),
     };
     println!("run: {} (slug={}, project={})", opts.task, opts.slug, project.display());
     for (role, cli) in &opts.assignments {

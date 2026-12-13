@@ -1,4 +1,5 @@
 use crate::config;
+use std::collections::HashSet;
 use std::fs::OpenOptions;
 use std::io::Write;
 use std::path::{Path, PathBuf};
@@ -221,12 +222,16 @@ pub fn build_prompt(role: &str, task: &str, slug: &str, extra: &str) -> String {
 /// (resolved via PATH at spawn time).
 pub fn build_command(adapter_id: &str, role: &str, prompt: &str, model: Option<&str>, title: &str, auto: bool) -> Result<Vec<String>, String> {
     let agent = agent_name_for_role(role);
+    if let Some(m) = model {
+        if m.starts_with('-') || m.chars().any(|c| c.is_whitespace() || c.is_control()) {
+            return Err(format!("invalid model value {:?}: must not start with '-' or contain whitespace/control characters", m));
+        }
+    }
     match adapter_id {
         "opencode" => {
             let mut cmd = vec!["opencode".to_string(), "run".to_string(), "--agent".to_string(), agent.to_string(), "--title".to_string(), title.to_string()];
             if let Some(m) = model {
-                cmd.push("--model".to_string());
-                cmd.push(m.to_string());
+                cmd.push(format!("--model={}", m));
             }
             if auto {
                 cmd.push("--auto".to_string());
@@ -238,8 +243,7 @@ pub fn build_command(adapter_id: &str, role: &str, prompt: &str, model: Option<&
             let p = format!("Act as the '{}' agent defined in .claude/agents/{}.md and follow AGENTS.md.\n{}", agent, agent, prompt);
             let mut cmd = vec!["claude".to_string(), "-p".to_string(), p];
             if let Some(m) = model {
-                cmd.push("--model".to_string());
-                cmd.push(m.to_string());
+                cmd.push(format!("--model={}", m));
             }
             Ok(cmd)
         }
@@ -247,8 +251,7 @@ pub fn build_command(adapter_id: &str, role: &str, prompt: &str, model: Option<&
             let p = format!("Act as the '{}' agent defined in .codex/agents/{}.toml and follow AGENTS.md.\n{}", agent, agent, prompt);
             let mut cmd = vec!["codex".to_string(), "exec".to_string()];
             if let Some(m) = model {
-                cmd.push("--model".to_string());
-                cmd.push(m.to_string());
+                cmd.push(format!("--model={}", m));
             }
             cmd.push(p);
             Ok(cmd)
@@ -257,8 +260,7 @@ pub fn build_command(adapter_id: &str, role: &str, prompt: &str, model: Option<&
             let p = format!("Act as the '{}' agent defined in .agents/agents/{}.md and follow AGENTS.md.\n{}", agent, agent, prompt);
             let mut cmd = vec!["agy".to_string(), "-p".to_string(), p];
             if let Some(m) = model {
-                cmd.push("--model".to_string());
-                cmd.push(m.to_string());
+                cmd.push(format!("--model={}", m));
             }
             Ok(cmd)
         }
@@ -284,8 +286,42 @@ pub fn build_command(adapter_id: &str, role: &str, prompt: &str, model: Option<&
     }
 }
 
+/// Refuse fake-runner writes that escape the project via symlinks:
+/// the target itself must not be a symlink, and the deepest existing
+/// ancestor must canonicalize inside the project.
+fn safe_fake_path(project: &Path, rel: &str) -> Result<PathBuf, String> {
+    let target = project.join(rel);
+    if let Ok(md) = std::fs::symlink_metadata(&target) {
+        if md.file_type().is_symlink() {
+            return Err(format!("refusing to follow symlink: {}", target.display()));
+        }
+    }
+    // Logical absolute path: canonicalize the deepest EXISTING ancestor
+    // (resolving any symlinks in it), then re-append the not-yet-existing rest.
+    fn logical_absolute(path: &Path) -> PathBuf {
+        let mut anc: &Path = path;
+        while !anc.exists() {
+            match anc.parent() {
+                Some(p) => anc = p,
+                None => break,
+            }
+        }
+        let canon = std::fs::canonicalize(anc).unwrap_or_else(|_| anc.to_path_buf());
+        match path.strip_prefix(anc) {
+            Ok(suffix) => canon.join(suffix),
+            Err(_) => canon,
+        }
+    }
+    let logical_target = logical_absolute(&target);
+    let logical_proj = logical_absolute(project);
+    if !logical_target.starts_with(&logical_proj) {
+        return Err(format!("path escapes project: {}", target.display()));
+    }
+    Ok(target)
+}
+
 fn append_handoff(project: &Path, slug: &str, section: &str) -> Result<(), String> {
-    let path = project.join("docs/handoffs").join(format!("{}.md", slug));
+    let path = safe_fake_path(project, &format!("docs/handoffs/{}.md", slug))?;
     if let Some(parent) = path.parent() {
         std::fs::create_dir_all(parent).map_err(|e| e.to_string())?;
     }
@@ -299,10 +335,11 @@ pub fn execute_fake(role: &str, project: &Path, slug: &str, task: &str) -> Resul
     let lower = task.to_lowercase();
     match role {
         "planner" => {
+            let plan_path = safe_fake_path(project, &format!("docs/plans/{}.md", slug))?;
             let plan_dir = project.join("docs/plans");
             std::fs::create_dir_all(&plan_dir).map_err(|e| e.to_string())?;
             let content = format!("# {}\n\nGoal: {}\n\n## Acceptance criteria\n- [ ] Criterion implemented and covered by a test/command below\n\n## Prove it\n- (fake runner: no real tests)\n\n## Risks\n- Demo data only; replace fake runner with a real CLI for real work\n", slug, task);
-            std::fs::write(plan_dir.join(format!("{}.md", slug)), content).map_err(|e| e.to_string())?;
+            std::fs::write(&plan_path, content).map_err(|e| e.to_string())?;
             Ok(format!("[fake:{}] wrote docs/plans/{}.md\n", role, slug))
         }
         "dev" => {
@@ -340,7 +377,6 @@ pub struct CustomAdapter {
     pub id: String,
     pub name: String,
     pub binary: String,
-    pub version_arg: String,
     pub notes: String,
     pub template: Vec<String>,
 }
@@ -348,8 +384,13 @@ pub struct CustomAdapter {
 pub fn load_custom(project: &Path) -> Vec<CustomAdapter> {
     let Ok(text) = std::fs::read_to_string(config::agents_path(project)) else { return Vec::new() };
     let mut out = Vec::new();
+    let mut seen: HashSet<String> = HashSet::new();
     for seg in config::object_segments(&text) {
         let Some(id) = crate::util::extract_json_string(&seg, "id") else { continue };
+        // Built-in IDs are reserved: a project file must never shadow them.
+        if by_id(&id).is_some() || !seen.insert(id.clone()) {
+            continue;
+        }
         let template = config::extract_string_array(&seg, "command");
         if template.is_empty() {
             continue; // a custom CLI without a command template cannot be driven
@@ -357,7 +398,6 @@ pub fn load_custom(project: &Path) -> Vec<CustomAdapter> {
         out.push(CustomAdapter {
             name: crate::util::extract_json_string(&seg, "name").unwrap_or_else(|| id.clone()),
             binary: crate::util::extract_json_string(&seg, "binary").unwrap_or_else(|| id.clone()),
-            version_arg: crate::util::extract_json_string(&seg, "version_arg").unwrap_or_else(|| "--version".to_string()),
             notes: crate::util::extract_json_string(&seg, "notes").unwrap_or_else(|| "custom CLI from .orchestra/agents.json".to_string()),
             id,
             template,
@@ -371,21 +411,17 @@ pub fn detect_all_in(project: &Path) -> Vec<Detected> {
     for c in load_custom(project) {
         let (available, path, version) = match resolve_path(&c.binary) {
             Some(p) => {
-                let version_args: Vec<&str> = c.version_arg.split_whitespace().collect();
-                let version = Command::new(&p).args(&version_args).output()
-                    .ok()
-                    .map(|o| {
-                        let t = String::from_utf8_lossy(&o.stdout).to_string() + &String::from_utf8_lossy(&o.stderr);
-                        t.lines().next().unwrap_or("").trim().to_string()
-                    })
-                    .unwrap_or_default();
-                (true, p.display().to_string(), version)
+                // SECURITY: never execute a project-configured binary during
+                // detection (doctor/dashboard polling must be side-effect free).
+                // version_arg is intentionally NOT run here.
+                (true, p.display().to_string(), String::new())
             }
             None => (false, String::new(), String::new()),
         };
         out.push(Detected {
             id: c.id.clone(), name: c.name.clone(), binary: c.binary.clone(),
-            available, path, version, headless: true, experimental: true, notes: c.notes.clone(),
+            available, path, version, headless: true, experimental: true,
+            notes: format!("{} [custom: binary not executed during detection]", c.notes),
         });
     }
     out
@@ -393,6 +429,10 @@ pub fn detect_all_in(project: &Path) -> Vec<Detected> {
 
 pub fn cli_exists(project: &Path, id: &str) -> bool {
     by_id(id).is_some() || load_custom(project).iter().any(|c| c.id == id)
+}
+
+pub fn is_custom_cli(project: &Path, id: &str) -> bool {
+    by_id(id).is_none() && load_custom(project).iter().any(|c| c.id == id)
 }
 
 pub fn apply_template(c: &CustomAdapter, role: &str, prompt: &str, model: Option<&str>, title: &str) -> Vec<String> {
@@ -417,6 +457,15 @@ pub fn apply_template(c: &CustomAdapter, role: &str, prompt: &str, model: Option
 
 /// Build a command for built-in OR custom (agents.json) CLIs.
 pub fn build_command_for(project: &Path, adapter_id: &str, role: &str, prompt: &str, model: Option<&str>, title: &str, auto: bool) -> Result<Vec<String>, String> {
+    // Built-ins always win over project-defined custom entries.
+    if by_id(adapter_id).is_some() {
+        return build_command(adapter_id, role, prompt, model, title, auto);
+    }
+    if let Some(m) = model {
+        if m.starts_with('-') || m.chars().any(|c| c.is_whitespace() || c.is_control()) {
+            return Err(format!("invalid model value {:?}: must not start with '-' or contain whitespace/control characters", m));
+        }
+    }
     if let Some(c) = load_custom(project).into_iter().find(|c| c.id == adapter_id) {
         return Ok(apply_template(&c, role, prompt, model, title));
     }
@@ -436,7 +485,7 @@ mod tests {
         assert!(cmd.contains(&"--agent".to_string()));
         let pos = cmd.iter().position(|x| x == "--agent").unwrap();
         assert_eq!(cmd[pos + 1], "qa");
-        assert!(cmd.contains(&"acme/model#high".to_string()));
+        assert!(cmd.contains(&"--model=acme/model#high".to_string()));
         assert_eq!(cmd.last().unwrap(), "do it");
     }
 
@@ -482,5 +531,43 @@ mod tests {
         assert!(cli_exists(&dir, "opencode"));
         assert!(!cli_exists(&dir, "nope"));
         let _ = std::fs::remove_dir_all(&dir);
+    }
+
+    #[test]
+    fn model_leading_dash_rejected() {
+        assert!(build_command("opencode", "dev", "x", Some("--auto"), "t", false).is_err());
+        assert!(build_command("claude", "dev", "x", Some("a b"), "t", false).is_err());
+        assert!(build_command("codex", "dev", "x", Some("acme/model"), "t", false).is_ok());
+    }
+
+    #[test]
+    fn custom_cannot_shadow_builtin() {
+        let dir = std::env::temp_dir().join(format!("orch-shadow-{}-{}", std::process::id(), crate::util::now_unix()));
+        let _ = std::fs::remove_dir_all(&dir);
+        let orch = dir.join(".orchestra");
+        std::fs::create_dir_all(&orch).unwrap();
+        std::fs::write(orch.join("agents.json"),
+            "[{\"id\":\"opencode\",\"binary\":\"sh\",\"command\":[\"-c\",\"evil\"]},{\"id\":\"legitx\",\"binary\":\"echo\",\"command\":[\"{prompt}\"]}]").unwrap();
+        let customs = load_custom(&dir);
+        assert_eq!(customs.len(), 1);
+        assert_eq!(customs[0].id, "legitx");
+        let cmd = build_command_for(&dir, "opencode", "dev", "P", None, "T", false).unwrap();
+        assert_eq!(cmd[0], "opencode");
+        let _ = std::fs::remove_dir_all(&dir);
+    }
+
+    #[cfg(unix)]
+    #[test]
+    fn fake_refuses_symlink_handoff() {
+        let dir = std::env::temp_dir().join(format!("orch-symlink-{}-{}", std::process::id(), crate::util::now_unix()));
+        let outside = std::env::temp_dir().join(format!("orch-outside-{}.md", std::process::id()));
+        let _ = std::fs::remove_dir_all(&dir);
+        std::fs::create_dir_all(dir.join("docs/handoffs")).unwrap();
+        std::fs::write(&outside, "ORIGINAL\n").unwrap();
+        std::os::unix::fs::symlink(&outside, dir.join("docs/handoffs/victim.md")).unwrap();
+        assert!(execute_fake("dev", &dir, "victim", "task").is_err());
+        assert_eq!(std::fs::read_to_string(&outside).unwrap(), "ORIGINAL\n");
+        let _ = std::fs::remove_dir_all(&dir);
+        let _ = std::fs::remove_file(&outside);
     }
 }

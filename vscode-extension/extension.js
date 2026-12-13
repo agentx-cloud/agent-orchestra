@@ -8,9 +8,11 @@ const vscode = require("vscode");
 
 function config() {
   const c = vscode.workspace.getConfiguration("agentOrchestra");
+  const rawPort = parseInt(c.get("port"), 10);
   return {
     cli: c.get("cliPath") || "orchestra",
-    port: c.get("port") || 8765,
+    // Validate port before it ever reaches a shell command string.
+    port: Number.isInteger(rawPort) && rawPort >= 1 && rawPort <= 65535 ? rawPort : 8765,
     project: c.get("project") || "",
   };
 }
@@ -38,7 +40,7 @@ function activate(context) {
   const openDashboard = vscode.commands.registerCommand(
     "agentOrchestra.openDashboard",
     async () => {
-      terminalRun(`${cfg.cli} serve --port ${cfg.port}${projectArg(cfg)}`);
+      terminalRun(`${shellQuote(cfg.cli)} serve --port ${cfg.port}${projectArg(cfg)}`);
       const url = `http://127.0.0.1:${cfg.port}`;
       await vscode.env.openExternal(vscode.Uri.parse(url));
     }
@@ -55,12 +57,12 @@ function activate(context) {
       if (!task || !task.trim()) {
         return;
       }
-      terminalRun(`${cfg.cli} run ${shellQuote(task)}${projectArg(cfg)}`);
+      terminalRun(`${shellQuote(cfg.cli)} run ${shellQuote(task)}${projectArg(cfg)}`);
     }
   );
 
   const doctor = vscode.commands.registerCommand("agentOrchestra.doctor", () => {
-    terminalRun(`${cfg.cli} doctor${projectArg(cfg)}`);
+    terminalRun(`${shellQuote(cfg.cli)} doctor${projectArg(cfg)}`);
   });
 
   const configureEndpoint = vscode.commands.registerCommand(
@@ -89,7 +91,7 @@ function activate(context) {
         ignoreFocusOut: true,
       });
       if (model === undefined) return;
-      let cmd = `${cfg.cli} endpoint set ${shellQuote(cli)} --base-url ${shellQuote(baseUrl)} --api-key-env ${shellQuote(keyEnv || "TEAM_API_KEY")}`;
+      let cmd = `${shellQuote(cfg.cli)} endpoint set ${shellQuote(cli)} --base-url ${shellQuote(baseUrl)} --api-key-env ${shellQuote(keyEnv || "TEAM_API_KEY")}`;
       if (model) cmd += ` --model ${shellQuote(model)}`;
       cmd += projectArg(cfg);
       terminalRun(cmd);

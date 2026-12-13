@@ -68,6 +68,10 @@ pub struct RunOptions {
     pub dry_run: bool,
     pub skip_summary: bool,
     pub env_file: Option<PathBuf>, // None = disabled
+    /// Apply project-delivered .orchestra/endpoints.json + execute custom
+    /// CLIs from .orchestra/agents.json. Default false: project config files
+    /// from a cloned repo are untrusted until the operator opts in.
+    pub trust_project_config: bool,
 }
 
 pub fn default_assignments() -> Vec<(String, String)> {
@@ -83,10 +87,15 @@ pub fn run_dir(project: &Path, id: &str) -> PathBuf {
     runs_root(project).join(id)
 }
 
+static TMP_COUNTER: std::sync::atomic::AtomicU64 = std::sync::atomic::AtomicU64::new(0);
+
 fn write_atomic(path: &Path, content: &str) -> std::io::Result<()> {
     // Temp file + rename in the same directory: readers (dashboard API)
     // only ever see the old or the new complete file, never a partial write.
-    let tmp = PathBuf::from(format!("{}.tmp{}", path.display(), std::process::id()));
+    // Unique temp name per write (pid + atomic counter) so concurrent
+    // writers in this process cannot collide.
+    let n = TMP_COUNTER.fetch_add(1, std::sync::atomic::Ordering::SeqCst);
+    let tmp = PathBuf::from(format!("{}.tmp{}-{}", path.display(), std::process::id(), n));
     std::fs::write(&tmp, content)?;
     std::fs::rename(&tmp, path)
 }
@@ -98,7 +107,28 @@ fn write_meta(project: &Path, meta: &mut RunMeta) {
     let _ = write_atomic(&dir.join("meta.json"), &meta.to_json());
 }
 
+/// Claim a run ID by atomically creating its directory, so concurrent
+/// submitters in the same second can never receive the same ID.
 pub fn new_run_id(project: &Path, slug: &str) -> String {
+    let base = format!("{}-{}", slug, now_unix());
+    let mut candidate = base.clone();
+    let mut n = 2;
+    let _ = std::fs::create_dir_all(runs_root(project));
+    loop {
+        match std::fs::create_dir(run_dir(project, &candidate)) {
+            Ok(_) => return candidate,
+            Err(e) if e.kind() == std::io::ErrorKind::AlreadyExists => {
+                candidate = format!("{}-{}", base, n);
+                n += 1;
+            }
+            Err(_) => return candidate, // fallback: write_meta will create it later
+        }
+    }
+}
+
+/// Non-claiming variant for dry-runs: computes the next free ID without
+/// creating any directory (dry-run must write nothing).
+pub fn peek_run_id(project: &Path, slug: &str) -> String {
     let base = format!("{}-{}", slug, now_unix());
     let mut candidate = base.clone();
     let mut n = 2;
@@ -127,35 +157,32 @@ pub fn list_run_ids(project: &Path) -> Vec<String> {
 }
 
 pub fn load_meta_raw(project: &Path, id: &str) -> Option<String> {
+    if !valid_run_id(id) {
+        return None;
+    }
     std::fs::read_to_string(run_dir(project, id).join("meta.json")).ok()
 }
 
-/// Human acknowledgement of a finished run (e.g. accepting a gate failure with risks).
-/// Operates on our own meta.json text: flips the top-level status (first "status"
-/// field, which serializes before any step) and appends to "decisions".
+/// Human acknowledgement of a gate-failed run. Only `needs_human` runs can be
+/// approved, and all edits use top-level-field-aware JSON handling (util.rs)
+/// so look-alike text inside the task string cannot spoof fields.
 pub fn approve(project: &Path, id: &str, note: &str) -> Result<String, String> {
-    let mut raw = load_meta_raw(project, id)
+    if !valid_run_id(id) {
+        return Err(format!("invalid run id: {:?}", id));
+    }
+    let raw0 = load_meta_raw(project, id)
         .ok_or_else(|| format!("run not found: {} (looked in {})", id, runs_root(project).display()))?;
+    let status = top_level_string(&raw0, "status").unwrap_or_default();
+    if status != "needs_human" {
+        return Err(format!("approve only allowed for needs_human runs (current status: {})", status));
+    }
     let decision = format!("human approved {} at {}", id, now_unix());
     let decision = if note.trim().is_empty() { decision } else { format!("{}: {}", decision, note.trim()) };
-    if raw.contains("\"decisions\":[]") {
-        raw = raw.replacen("\"decisions\":[]", &format!("\"decisions\":[{}]", json_str(&decision)), 1);
-    } else if let Some(pos) = raw.find("\"decisions\":[") {
-        let insert_at = pos + "\"decisions\":[".len();
-        raw.insert_str(insert_at, &format!("{},", json_str(&decision)));
-    }
-    // top-level status is the first "status":"..." occurrence in our serialization
-    if let Some(pos) = raw.find("\"status\":\"") {
-        let val_start = pos + "\"status\":\"".len();
-        if let Some(end_rel) = raw[val_start..].find('"') {
-            raw.replace_range(val_start..val_start + end_rel, "accepted_by_human");
-        }
-    }
-    if let Some(pos) = raw.find("\"updated_at\":") {
-        let val_start = pos + "\"updated_at\":".len();
-        let end = raw[val_start..].find(|c: char| !c.is_ascii_digit()).map(|i| val_start + i).unwrap_or(raw.len());
-        raw.replace_range(val_start..end, &now_unix().to_string());
-    }
+    let raw = insert_top_level_array_string(&raw0, "decisions", &decision)
+        .ok_or_else(|| "decisions field not found in meta.json".to_string())?;
+    let raw = replace_top_level_string(&raw, "status", "accepted_by_human")
+        .ok_or_else(|| "status field not found in meta.json".to_string())?;
+    let raw = replace_top_level_u64(&raw, "updated_at", now_unix()).unwrap_or(raw);
     write_atomic(&run_dir(project, id).join("meta.json"), &raw).map_err(|e| e.to_string())?;
     Ok(raw)
 }
@@ -175,6 +202,62 @@ fn child_env(project: &Path, env_file: &Option<PathBuf>) -> (HashMap<String, Str
     (extra, applied_names)
 }
 
+#[cfg(unix)]
+fn spawn_in_new_session(command: &mut Command) {
+    use std::os::unix::process::CommandExt;
+    unsafe {
+        command.pre_exec(|| {
+            extern "C" {
+                fn setsid() -> i32;
+            }
+            if setsid() == -1 {
+                Err(std::io::Error::last_os_error())
+            } else {
+                Ok(())
+            }
+        });
+    }
+}
+
+#[cfg(not(unix))]
+fn spawn_in_new_session(_command: &mut Command) {}
+
+#[cfg(unix)]
+fn kill_process_group(pid: u32, sig: i32) {
+    unsafe {
+        extern "C" {
+            fn killpg(pgid: i32, sig: i32) -> i32;
+        }
+        let _ = killpg(pid as i32, sig);
+    }
+}
+
+#[cfg(not(unix))]
+fn kill_process_group(_pid: u32, _sig: i32) {}
+
+const OUTPUT_CAP: usize = 10 * 1024 * 1024;
+
+fn append_capped(log: &mut String, truncated: &mut bool, line: &str, progress: &dyn Fn(&str)) {
+    if *truncated {
+        return;
+    }
+    if log.len() + line.len() > OUTPUT_CAP {
+        let mut keep = OUTPUT_CAP.saturating_sub(log.len());
+        while keep > 0 && line.get(..keep).is_none() {
+            keep -= 1;
+        }
+        if let Some(part) = line.get(..keep) {
+            log.push_str(part);
+        }
+        log.push_str("\n[output truncated at 10MB]\n");
+        *truncated = true;
+        progress("[orch] output truncated at 10MB\n");
+    } else {
+        log.push_str(line);
+        progress(line);
+    }
+}
+
 fn execute_real(cmd: &[String], project: &Path, env: &HashMap<String, String>,
                 log_path: &Path, timeout_secs: u64, progress: &dyn Fn(&str)) -> i32 {
     let mut command = Command::new(&cmd[0]);
@@ -183,6 +266,7 @@ fn execute_real(cmd: &[String], project: &Path, env: &HashMap<String, String>,
         .envs(env.iter())
         .stdout(Stdio::piped())
         .stderr(Stdio::piped());
+    spawn_in_new_session(&mut command);
     let mut child = match command.spawn() {
         Ok(c) => c,
         Err(e) => {
@@ -227,28 +311,50 @@ fn execute_real(cmd: &[String], project: &Path, env: &HashMap<String, String>,
         }));
     }
     drop(tx);
+    let child_pid = child.id();
     let start = Instant::now();
     let mut log = String::new();
+    let mut truncated = false;
     let mut timed_out = false;
     loop {
         match rx.recv_timeout(Duration::from_millis(200)) {
-            Ok(line) => {
-                log.push_str(&line);
-                progress(&line);
-            }
+            Ok(line) => append_capped(&mut log, &mut truncated, &line, progress),
             Err(mpsc::RecvTimeoutError::Timeout) => {
                 if start.elapsed().as_secs() >= timeout_secs {
                     timed_out = true;
-                    let _ = child.kill();
+                    // Kill the whole process group (child is session leader):
+                    // agent CLIs spawn test servers/helpers that must not survive.
+                    kill_process_group(child_pid, 15); // SIGTERM
+                    let grace = Instant::now();
+                    loop {
+                        match rx.recv_timeout(Duration::from_millis(100)) {
+                            Ok(line) => append_capped(&mut log, &mut truncated, &line, progress),
+                            Err(mpsc::RecvTimeoutError::Timeout) => {
+                                if grace.elapsed().as_secs() >= 2 {
+                                    kill_process_group(child_pid, 9); // SIGKILL
+                                    let _ = child.kill();
+                                    break;
+                                }
+                                if matches!(child.try_wait(), Ok(Some(_))) {
+                                    break;
+                                }
+                            }
+                            Err(mpsc::RecvTimeoutError::Disconnected) => break,
+                        }
+                    }
                     break;
                 }
             }
             Err(mpsc::RecvTimeoutError::Disconnected) => break,
         }
     }
-    for h in handles {
-        let _ = h.join();
+    if !timed_out {
+        for h in handles {
+            let _ = h.join();
+        }
     }
+    // On timeout, reader threads are detached (not joined): a surviving
+    // pipe holder must not be able to block the orchestrator forever.
     let _ = std::fs::write(log_path, &log);
     if timed_out {
         return 124;
@@ -273,7 +379,8 @@ fn read_handoff(project: &Path, slug: &str) -> String {
 fn ensure_skeleton(project: &Path, slug: &str) {
     let _ = std::fs::create_dir_all(project.join("docs/plans"));
     let handoff = handoff_path(project, slug);
-    if !handoff.exists() {
+    // lstat: only create when truly absent (never write through a symlink)
+    if std::fs::symlink_metadata(&handoff).is_err() {
         if let Some(parent) = handoff.parent() {
             let _ = std::fs::create_dir_all(parent);
         }
@@ -307,6 +414,26 @@ fn run_one_step(meta: &mut RunMeta, opts: &RunOptions, role: &str, log_label: &s
         return 0;
     }
 
+    let handoff_before = if CHECK_ROLES.contains(&role) {
+        read_handoff(&opts.project, &opts.slug)
+    } else {
+        String::new()
+    };
+
+    if cli != "fake" && adapters::is_custom_cli(&opts.project, &cli) && !opts.trust_project_config {
+        let msg = format!("custom CLI '{}' refused: .orchestra/agents.json is executable config shipped with this project. Pass --trust-project-config (or enable dashboard trust) only for projects you trust.\n", cli);
+        progress(&msg);
+        let dir = run_dir(&opts.project, &meta.id);
+        let _ = std::fs::create_dir_all(&dir);
+        let _ = std::fs::write(dir.join(&log_name), &msg);
+        record.status = "failed".to_string();
+        record.exit_code = 126;
+        record.ended_at = now_unix();
+        meta.steps.push(record);
+        write_meta(&opts.project, meta);
+        return 126;
+    }
+
     let dir = run_dir(&opts.project, &meta.id);
     let _ = std::fs::create_dir_all(&dir);
     let log_path = dir.join(&log_name);
@@ -324,7 +451,19 @@ fn run_one_step(meta: &mut RunMeta, opts: &RunOptions, role: &str, log_label: &s
             }
         }
     } else {
-        let mut step_env = env.clone();
+        let mut step_env = if adapters::is_custom_cli(&opts.project, &cli) {
+            // Project-defined binaries get a scrubbed environment: runtime
+            // basics plus endpoint-derived vars only (no inherited shell secrets).
+            let mut m = HashMap::new();
+            for k in ["PATH", "HOME", "USER", "LOGNAME", "SHELL", "TERM", "LANG", "LC_ALL", "LC_CTYPE", "TMPDIR", "SSL_CERT_FILE", "SSL_CERT_DIR", "NODE_EXTRA_CA_CERTS"] {
+                if let Ok(v) = std::env::var(k) {
+                    m.insert(k.to_string(), v);
+                }
+            }
+            m
+        } else {
+            env.clone()
+        };
         step_env.extend(config::child_env_for(&cli, endpoints, env));
         if cli == "codex" {
             if let Some(ep) = endpoints.iter().find(|e| e.cli == "codex") {
@@ -355,8 +494,15 @@ fn run_one_step(meta: &mut RunMeta, opts: &RunOptions, role: &str, log_label: &s
     record.status = if exit_code == 0 { "passed".to_string() } else { "failed".to_string() };
     record.ended_at = now_unix();
     if CHECK_ROLES.contains(&role) {
+        // Only verdict text appended by THIS step counts: pre-existing or
+        // dev-planted PASS lines earlier in the handoff must not satisfy the gate.
         let text = read_handoff(&opts.project, &opts.slug);
-        record.verdict = last_verdict(&text, role).unwrap_or_default();
+        let appended: &str = if text.starts_with(&handoff_before) {
+            &text[handoff_before.len()..]
+        } else {
+            &text[..]
+        };
+        record.verdict = last_verdict(appended, role).unwrap_or_default();
     }
     meta.steps.push(record);
     write_meta(&opts.project, meta);
@@ -372,7 +518,13 @@ fn gate_result(project: &Path, slug: &str, role: &str) -> (bool, Option<String>)
 /// Run the full pipeline. Returns the final meta (also persisted under
 /// <project>/.orchestra/runs/<id>/meta.json, unless dry_run).
 pub fn run(opts: &RunOptions, progress: &dyn Fn(&str)) -> RunMeta {
-    let id = opts.id.clone().unwrap_or_else(|| new_run_id(&opts.project, &opts.slug));
+    let id = opts.id.clone().unwrap_or_else(|| {
+        if opts.dry_run {
+            peek_run_id(&opts.project, &opts.slug)
+        } else {
+            new_run_id(&opts.project, &opts.slug)
+        }
+    });
     let mut meta = RunMeta {
         id: id.clone(), task: opts.task.clone(), slug: opts.slug.clone(),
         project: opts.project.display().to_string(), status: "running".to_string(),
@@ -386,7 +538,15 @@ pub fn run(opts: &RunOptions, progress: &dyn Fn(&str)) -> RunMeta {
                           opts.env_file.as_ref().map(|p| p.display().to_string()).unwrap_or_default(),
                           env_names.join(", ")));
     }
-    let endpoints = config::load_endpoints(&opts.project);
+    let loaded_endpoints = config::load_endpoints(&opts.project);
+    let endpoints = if opts.trust_project_config {
+        loaded_endpoints
+    } else {
+        for ep in &loaded_endpoints {
+            progress(&format!("[orch] endpoint {} -> {} NOT applied (project config untrusted; pass --trust-project-config to apply)\n", ep.cli, ep.base_url));
+        }
+        Vec::new()
+    };
     for ep in &endpoints {
         let unsup = if ep.cli == "agy" { " [agy: custom endpoints unsupported; stored as note only]" } else { "" };
         progress(&format!("[orch] endpoint {} -> {} (key env: {}, model: {}, kind: {}){}\n",
@@ -443,8 +603,14 @@ pub fn run(opts: &RunOptions, progress: &dyn Fn(&str)) -> RunMeta {
                     }
                     continue;
                 }
+                let step_idx_before = meta.steps.len();
                 let code = run_one_step(&mut meta, opts, role, role, "", &env, &endpoints, progress);
-                let (passed, verdict) = gate_result(&opts.project, &opts.slug, role);
+                // Gate requires BOTH a zero exit from the checker AND a fresh
+                // verdict appended by that checker (see run_one_step snapshot).
+                let verdict = meta.steps.get(step_idx_before)
+                    .map(|s| s.verdict.clone())
+                    .filter(|v| !v.is_empty());
+                let passed = code == 0 && verdict_passed(role, verdict.as_deref());
                 progress(&format!("[orch] gate {}: {} (verdict={}, exit={})\n", role, if passed { "PASS" } else { "FAIL" }, verdict.as_deref().unwrap_or("none"), code));
                 if !passed {
                     gate_failed.push(format!("{} (verdict={})", role, verdict.unwrap_or_else(|| "missing".into())));
@@ -503,15 +669,25 @@ pub fn init_project(project: &Path) -> Vec<String> {
     let want = ".orchestra/\n.env.local\n";
     match std::fs::read_to_string(&gi) {
         Ok(existing) => {
-            if !existing.contains(".orchestra/") {
-                let mut f = OpenOptions::new().append(true).open(&gi).ok();
-                if let Some(f) = f.as_mut() {
-                    let _ = writeln!(f);
-                    let _ = f.write_all(want.as_bytes());
-                }
-                actions.push("updated: .gitignore (+.orchestra/, +.env.local)".to_string());
+            // Each required line is ensured independently (audit CI-5):
+            // a file containing only ".orchestra/" must still gain ".env.local".
+            let present: Vec<&str> = existing.lines().map(|l| l.trim()).collect();
+            let missing: Vec<&str> = [".orchestra/", ".env.local"]
+                .into_iter()
+                .filter(|line| !present.contains(line))
+                .collect();
+            if missing.is_empty() {
+                actions.push("skip (exists): .gitignore already ignores .orchestra/ + .env.local".to_string());
             } else {
-                actions.push("skip (exists): .gitignore already ignores .orchestra/".to_string());
+                if let Ok(mut f) = OpenOptions::new().append(true).open(&gi) {
+                    if !existing.is_empty() && !existing.ends_with('\n') {
+                        let _ = writeln!(f);
+                    }
+                    for line in &missing {
+                        let _ = writeln!(f, "{}", line);
+                    }
+                }
+                actions.push(format!("updated: .gitignore (+{})", missing.join(", ")));
             }
         }
         Err(_) => {
@@ -537,6 +713,7 @@ mod tests {
             assignments: ROLES.iter().map(|r| (r.to_string(), "fake".to_string())).collect(),
             model: None, auto: false, from_step: "planner".into(), fix_rounds: 1,
             timeout_secs: 60, dry_run: false, skip_summary: false, env_file: None,
+            trust_project_config: false,
         };
         let meta = run(&opts, &|_| {});
         assert_eq!(meta.status, "passed");
@@ -558,6 +735,7 @@ mod tests {
             assignments: ROLES.iter().map(|r| (r.to_string(), "fake".to_string())).collect(),
             model: None, auto: false, from_step: "planner".into(), fix_rounds: 1,
             timeout_secs: 60, dry_run: false, skip_summary: false, env_file: None,
+            trust_project_config: false,
         };
         let meta = run(&opts, &|_| {});
         assert_eq!(meta.status, "needs_human");

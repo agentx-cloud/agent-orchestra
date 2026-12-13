@@ -23,6 +23,7 @@
     <form id="new-run">
       <textarea id="task" rows="3" placeholder="Task, e.g. Add rate limiting to the login endpoint" required></textarea>
       <label class="row"><input type="checkbox" id="fake"> Demo mode (fake runner, no model calls — for trying the UI)</label>
+      <label class="row"><input type="checkbox" id="trust-project"> Trust this project's endpoint/agent config for this run (applies .orchestra/endpoints.json + custom CLIs — only for projects you trust)</label>
       <button type="submit">Start run</button>
       <span id="new-run-status" class="muted"></span>
     </form>

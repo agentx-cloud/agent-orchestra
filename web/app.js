@@ -8,8 +8,29 @@ function esc(s) {
   }[c]));
 }
 
+function apiToken() {
+  try { return localStorage.getItem("orchestraToken") || ""; } catch (e) { return ""; }
+}
+
+async function apiFetch(url, opts) {
+  opts = opts || {};
+  const headers = Object.assign({}, opts.headers || {});
+  const tok = apiToken();
+  if (tok) headers["x-orchestra-token"] = tok;
+  let r = await fetch(url, Object.assign({}, opts, { headers }));
+  if (r.status === 401) {
+    const t = window.prompt("This Agent Orchestra server requires an API token (ORCHESTRA_API_TOKEN). Enter token:");
+    if (t) {
+      try { localStorage.setItem("orchestraToken", t); } catch (e) { /* ignore */ }
+      headers["x-orchestra-token"] = t;
+      r = await fetch(url, Object.assign({}, opts, { headers }));
+    }
+  }
+  return r;
+}
+
 async function getJson(url) {
-  const r = await fetch(url);
+  const r = await apiFetch(url);
   if (!r.ok) throw new Error(url + " -> " + r.status);
   return r.json();
 }
@@ -73,7 +94,7 @@ async function selectRun(id) {
 
 async function loadLog(runId, logName) {
   try {
-    const r = await fetch(`/api/runs/${encodeURIComponent(runId)}/logs/${encodeURIComponent(logName)}`);
+    const r = await apiFetch(`/api/runs/${encodeURIComponent(runId)}/logs/${encodeURIComponent(logName)}`);
     $("log").textContent = r.ok ? await r.text() : "(log not available)";
   } catch (e) {
     $("log").textContent = "Could not load log: " + e.message;
@@ -104,7 +125,7 @@ $("endpoint-form").addEventListener("submit", async (ev) => {
   if (!body.base_url) return;
   $("ep-status").textContent = "saving…";
   try {
-    const r = await fetch("/api/endpoints", {
+    const r = await apiFetch("/api/endpoints", {
       method: "POST",
       headers: { "Content-Type": "application/json" },
       body: JSON.stringify(body),
@@ -122,10 +143,10 @@ $("new-run").addEventListener("submit", async (ev) => {
   if (!task) return;
   $("new-run-status").textContent = "starting…";
   try {
-    const r = await fetch("/api/runs", {
+    const r = await apiFetch("/api/runs", {
       method: "POST",
       headers: { "Content-Type": "application/json" },
-      body: JSON.stringify({ task, fake: $("fake").checked }),
+      body: JSON.stringify({ task, fake: $("fake").checked, trust_project_config: $("trust-project").checked }),
     });
     const data = await r.json();
     $("new-run-status").textContent = "started: " + (data.id || r.status);
@@ -142,7 +163,7 @@ $("approve").addEventListener("click", async () => {
   const note = window.prompt("Human decision note (e.g. accepted risk QA coverage):", "");
   if (note === null) return;
   try {
-    await fetch(`/api/runs/${encodeURIComponent(selectedRun)}/approve`, {
+    await apiFetch(`/api/runs/${encodeURIComponent(selectedRun)}/approve`, {
       method: "POST",
       headers: { "Content-Type": "application/json" },
       body: JSON.stringify({ note }),

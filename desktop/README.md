@@ -20,7 +20,7 @@ cp target/release/orchestra ~/.local/bin/   # or any PATH dir
 
 # 2) build/run the desktop shell
 cd desktop/src-tauri
-cargo build        # dev binary: target/debug/agent-orchestra-desktop
+cargo build --locked   # dev binary: target/debug/agent-orchestra-desktop (Cargo.lock is committed)
 # or, for a packaged app (after `cargo install tauri-cli`):
 # cargo tauri build
 ```
