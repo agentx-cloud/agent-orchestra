@@ -17,6 +17,18 @@ Surfaces (all in this repo):
 | **Desktop** | Tauri 2 shell (`desktop/`) that spawns the core server and loads the dashboard | ⚠️ Scaffold — needs Tauri deps to compile (see `desktop/README.md`) |
 | **VS Code extension** | Commands: Open Dashboard / Run Task / Doctor (`vscode-extension/`) | ⚠️ Implemented, unpackaged (F5/`vsce` on your machine) |
 
+## Screenshots
+
+CLI — doctor detection, endpoint setup, a passed gated run, and a gate failure (captured with the `fake` demo runner; real CLIs produce the same output shape):
+
+![Agent Orchestra CLI: doctor output, endpoint set for Codex, gated pipeline runs with QA/security/review verdicts](docs/screenshots/cli.png)
+
+Dashboard — the same web UI the Desktop shell loads (detected CLIs, new-run form with trust checkbox, per-CLI custom endpoints, run history with gate states):
+
+![Agent Orchestra dashboard showing detected agent CLIs, new run form, Codex endpoint configuration, and runs list with passed and needs_human states](docs/screenshots/dashboard.png)
+
+Captured from the real binary and dashboard in a demo project (`--fake` runner, no model calls); local paths anonymized to `~/my-project`.
+
 ## Quickstart
 
 ```bash
