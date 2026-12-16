@@ -114,7 +114,14 @@ pub fn extract_json_u64(text: &str, key: &str) -> u64 {
 /// `REVIEW: APPROVE / REQUEST CHANGES`, `` `QA: PASS` or `QA: FAIL` ``,
 /// `**QA: PASS** | **QA: FAIL**`, etc.
 fn starts_alternative(s: &str) -> bool {
-    s.starts_with('|') || s.starts_with('/') || s.starts_with("or ")
+    let t = s.trim_start();
+    t.starts_with('|')
+        || t.starts_with('/')
+        || t.starts_with("or ")
+        || t.starts_with("for pass")
+        || t.starts_with("for fail")
+        || t.starts_with("(pass)")
+        || t.starts_with("(fail)")
 }
 
 fn trim_verdict_punct(s: &str) -> &str {
@@ -504,6 +511,21 @@ mod tests {
         );
         assert_eq!(last_verdict("**QA: PASS**", "qa").as_deref(), Some("PASS"));
         assert_eq!(last_verdict("**QA: PASS** | **QA: FAIL**", "qa"), None);
+        assert_eq!(
+            last_verdict(
+                "ending with the verdict line `QA: PASS` for pass or `QA: FAIL` for fail.",
+                "qa"
+            ),
+            None
+        );
+        assert_eq!(
+            last_verdict(
+                "ending with `SECURITY: PASS` for pass or `SECURITY: FAIL` for fail.",
+                "security"
+            ),
+            None
+        );
+        assert_eq!(last_verdict("QA: PASS for now, see notes", "qa").as_deref(), Some("PASS"));
         assert_eq!(
             last_verdict("placeholder REVIEW: APPROVE / REQUEST CHANGES\nREVIEW: REQUEST CHANGES", "reviewer")
                 .as_deref(),

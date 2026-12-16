@@ -53,7 +53,7 @@ _VERDICT_PUNCT = " \t\r\n*`'\"_"
 
 
 def _starts_alternative(s: str) -> bool:
-    return s.lstrip().startswith(("|", "/", "or "))
+    return s.lstrip().startswith(("|", "/", "or ", "for pass", "for fail", "(pass)", "(fail)"))
 
 
 def _is_placeholder_after(after: str) -> bool:
