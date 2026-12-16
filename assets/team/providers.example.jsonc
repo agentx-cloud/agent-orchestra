@@ -1,0 +1,36 @@
+{
+  "$schema": "https://opencode.ai/config.json",
+  "providers": {
+    "team-gateway": {
+      "name": "Team Gateway (OpenAI-compatible)",
+      "env": ["TEAM_API_KEY"],
+      "package": "@opencode/ai/providers/openai-compatible",
+      "settings": {
+        "baseURL": "${OPENCODE_TEAM_BASE_URL}"
+      },
+      "models": {
+        "coder": {
+          "name": "Team Coder - set modelID to your gateway model id"
+        }
+      }
+    },
+    "anthropic": {
+      "settings": {
+        "baseURL": "${OPENCODE_TEAM_BASE_URL}"
+      }
+    },
+    "team-anthropic": {
+      "name": "Team Anthropic-compatible gateway",
+      "env": ["ANTHROPIC_API_KEY"],
+      "package": "@opencode/ai/providers/anthropic-compatible",
+      "settings": {
+        "baseURL": "${OPENCODE_TEAM_BASE_URL}"
+      },
+      "models": {
+        "coder": {
+          "name": "Team Anthropic Coder - set modelID to your gateway model id"
+        }
+      }
+    }
+  }
+}

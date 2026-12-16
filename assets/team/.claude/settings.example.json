@@ -1,0 +1,6 @@
+{
+  "env": {
+    "ANTHROPIC_BASE_URL": "https://llm-proxy.example.com/anthropic",
+    "ANTHROPIC_AUTH_TOKEN": ""
+  }
+}

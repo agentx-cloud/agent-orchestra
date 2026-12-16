@@ -39,26 +39,62 @@ cp target/release/orchestra ~/.local/bin/     # or keep ./target/release/orchest
 
 orchestra doctor                              # which agent CLIs are installed?
 cd /path/to/your/project
-orchestra init                                # docs/plans, docs/handoffs, starter AGENTS.md
+orchestra init                                # installs the full team scaffold (agents/commands/skills/adapters)
 orchestra run "Add rate limiting to login" --dry-run   # preview exact commands
-orchestra run "Add rate limiting to login"             # full pipeline (needs a real CLI signed in)
+orchestra run "Add rate limiting to login"             # real pipeline (needs a real CLI signed in)
 orchestra run "Add login rate limit" --fake            # demo: simulator, no model calls
 orchestra serve                               # dashboard + API on 127.0.0.1:8765
 ```
 
-Real runs need the chosen CLIs **installed and signed in** on that machine
-(`opencode auth login`, `claude auth login`, `codex login`, `agy` sign-in…)
-and, for best results, the companion team standard in the target repo
-(agents/skills/adapters: sibling `../team-agent-template` in the original
-workspace — prompts here reference `.opencode/agents/<role>.md`,
-`.claude/agents/<role>.md`, `.codex/agents/<role>.toml`,
-`.agents/agents/<role>.md` when present).
+`orchestra init` embeds and installs a complete snapshot of the
+[`team-agent-template`](https://github.com/agentx-cloud/team-agent-template)
+standard into the project (never overwriting existing files): 9 OpenCode role
+agents (planner, dev, qa, security, reviewer, lead, orchestrator, devops,
+docs), 7 commands, 4 shared skills, Claude/Codex/Antigravity adapters,
+`AGENTS.md`, `opencode.jsonc`, shared workflow docs, `.gitignore` protections,
+and the team scripts. Real runs therefore work immediately with OpenCode
+(`opencode run --agent <role>`); Claude/Codex/`agy` adapters are installed too
+(their headless flag shapes remain experimental — verify `<cli> --help`).
+The chosen CLI must be **installed and signed in** on that machine
+(`opencode auth login`, `claude auth login`, `codex login`, `agy` sign-in…).
+
+### Real agent run (verified)
+
+An end-to-end run with **real OpenCode agents** (no `--fake`) on a toy Python
+repo after `orchestra init` completed all gates:
+
+```text
+[orch] === step planner (agent=planner, cli=opencode) ===
+[orch] === step dev (agent=dev, cli=opencode) ===
+[orch] === step qa (agent=qa, cli=opencode) ===
+[orch] gate qa: PASS (verdict=PASS, exit=0)
+[orch] === step security (agent=security, cli=opencode) ===
+[orch] gate security: PASS (verdict=PASS, exit=0)
+[orch] === step reviewer (agent=reviewer, cli=opencode) ===
+[orch] gate reviewer: PASS (verdict=APPROVE, exit=0)
+[orch] === step summary (agent=lead, cli=opencode) ===
+[orch] done status=passed run=add-subtract-... handoff=docs/handoffs/add-subtract.md
+```
+
+Planner wrote the plan + acceptance criteria, dev implemented `subtract()` on a
+feature branch with unit tests and committed it, QA ran the real `make test`
+suite and appended `QA: PASS`, security audited the diff and appended
+`SECURITY: PASS`, reviewer audited against the plan and appended
+`REVIEW: APPROVE`, and the lead wrote the human PR summary. The app stopped
+before push/PR for human approval.
+
+Read-only CLI sandboxes: OpenCode checkers write their path-scoped handoff
+section directly. When a checker CLI cannot write files (Claude tool list,
+Codex `sandbox_mode="read-only"`, Antigravity tool allowlist), the control
+plane captures the checker's own report tail + verdict from its output and
+appends it to the handoff — keeping the roles read-only while gates still see
+evidence. `cargo test`/the full sweep cover this fallback.
 
 ## CLI reference
 
 ```
 orchestra doctor [--project DIR]
-orchestra init [--project DIR]
+orchestra init [--project DIR]          # installs team scaffold (agents/skills/adapters/docs)
 orchestra run "<task>" [--project DIR] [--assign ROLE=CLI]... [--fake]
     [--model provider/model#variant] [--from-step planner|dev|qa|security|reviewer|summary]
     [--fix-rounds N] [--timeout SEC] [--skip-summary] [--dry-run]
@@ -76,6 +112,9 @@ orchestra endpoint list|set <cli> --base-url URL [--api-key-env VAR] [--model ID
   Mix per role: `--assign dev=codex --assign qa=opencode --assign security=claude`.
 - Gates: plan file must exist; QA/security/review verdicts are parsed from
   `docs/handoffs/<slug>.md` (`QA: PASS`, `SECURITY: PASS`, `REVIEW: APPROVE`).
+  Only verdicts appended by that checker step count (stale/planted PASS lines
+  are ignored), and the checker must exit 0. Read-only sandboxes fall back to
+  capturing the checker's own output report/verdict into the handoff.
   Failures loop back to dev (`--fix-rounds`, default 1), then re-check.
 - Exit codes: `0` passed · `2` gates failed (`needs_human`) · `1` step failed.
 - The app **never** pushes, deploys, or merges. `approve` only records a
@@ -185,12 +224,12 @@ orchestra run "task" --assign dev=myagent --assign qa=codex
 ## Development
 
 ```bash
-cargo test            # unit tests: adapters, verdict parsing, fake pipeline, gates
+cargo test            # 22 unit tests: adapters, verdict parsing, gates, team scaffold, fake pipeline
 cargo build --release
 ```
 
 Layout: `src/main.rs` CLI · `src/adapters.rs` CLI registry/detection/commands/custom CLIs · `src/config.rs` endpoints + custom-agent files ·
-`src/engine.rs` pipeline+gates+store · `src/server.rs` HTTP API+static ·
+`src/engine.rs` pipeline+gates+store · `src/team.rs` + `assets/team/` embedded team-agent-template snapshot (generated into the binary by `build.rs`) · `src/server.rs` HTTP API+static ·
 `web/` dashboard (embedded into the binary) · `desktop/` Tauri shell ·
 `vscode-extension/` VS Code commands.
 
@@ -206,3 +245,8 @@ Layout: `src/main.rs` CLI · `src/adapters.rs` CLI registry/detection/commands/c
   fine for one team machine/workstation; multi-user server storage is future work.
 - The `fake` runner proves the pipeline mechanics only — it writes
   simulated plans/verdicts and must never be trusted for real changes.
+- Real OpenCode runs are verified end-to-end (see *Real agent run* above);
+  Claude/Codex/Antigravity/other adapter command shapes remain experimental
+  and were not live-run in this environment. Their read-only checker
+  handoff fallback is unit/integration-tested with a stub CLI but not yet
+  against those binaries.

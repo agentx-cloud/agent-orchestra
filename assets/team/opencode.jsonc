@@ -1,0 +1,57 @@
+{
+  // OpenCode V2 project config. Schema gives editor autocomplete/validation.
+  // Docs: https://opencode.ai/docs/config/
+  "$schema": "https://opencode.ai/config.json",
+
+  // Default primary agent for new sessions (see .opencode/agents/lead.md).
+  "default_agent": "lead",
+
+  // No hard-coded "model" on purpose: the team uses several providers
+  // (Claude / OpenAI-Codex / OpenCode Go & BYOK / DSH-DeepSeek ...).
+  // Each teammate signs in once with `opencode auth login`, then picks a
+  // model in the session. To pin one per role, add "model": "provider/model"
+  // (optionally "#variant") in that agent's .opencode/agents/<role>.md
+  // frontmatter - see docs/models.md for the recommended mapping.
+  // Run `opencode models` to list what your sign-in actually offers.
+
+  // Global safety defaults (agent permissions in .opencode/agents/*.md refine these).
+  "permissions": [
+    { "action": "shell", "resource": "git push *", "effect": "ask" },
+    { "action": "shell", "resource": "rm -rf /*", "effect": "deny" },
+    { "action": "edit", "resource": "**/.env*", "effect": "deny" },
+    { "action": "edit", "resource": "**/*.key", "effect": "deny" },
+    { "action": "read", "resource": "**/.env*", "effect": "ask" }
+  ],
+
+  // Extra standing instructions loaded with AGENTS.md in every session.
+  "instructions": ["docs/process/workflow.md"],
+
+  // Track multi-step work with the todowrite tool.
+  "experimental": { "todo": true },
+
+  "formatter": true,
+
+  // Custom endpoints (native): an OpenAI-compatible gateway and an
+  // Anthropic endpoint/proxy are configured under "providers" - copy a
+  // block from providers.example.jsonc into this file (custom provider
+  // packages "@opencode/ai/providers/openai-compatible" /
+  // "@opencode/ai/providers/anthropic-compatible", or override
+  // providers.anthropic.settings.baseURL). Keys come from env vars in
+  // .env.local (git-ignored, see .env.example). Full guide:
+  // docs/providers-endpoints.md
+
+  // MCP servers (OpenCode side). Add real servers with:
+  //   opencode mcp add <name> --url <remote-url>     (OAuth, recommended)
+  //   opencode mcp add <name> --global --url <...>   (for all your projects)
+  // The same servers are mirrored for Claude/Copilot in .mcp.example.json
+  // and for Antigravity in .agents/mcp_config.example.json.
+  // Never put API keys inline: use {env:VAR_NAME} or OAuth via /mcps.
+  "mcp": {
+    "servers": {
+      // "playwright": {
+      //   "type": "local",
+      //   "command": ["bunx", "@playwright/mcp"]
+      // }
+    }
+  }
+}

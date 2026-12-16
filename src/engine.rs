@@ -384,7 +384,8 @@ fn ensure_skeleton(project: &Path, slug: &str) {
         if let Some(parent) = handoff.parent() {
             let _ = std::fs::create_dir_all(parent);
         }
-        let _ = std::fs::write(&handoff, HANDOFF_TEMPLATE.replace("<task>", slug));
+        let tpl = crate::team::file("docs/handoffs/HANDOFF_TEMPLATE.md").unwrap_or(HANDOFF_TEMPLATE);
+        let _ = std::fs::write(&handoff, tpl.replace("<task>", slug));
     }
 }
 
@@ -502,7 +503,40 @@ fn run_one_step(meta: &mut RunMeta, opts: &RunOptions, role: &str, log_label: &s
         } else {
             &text[..]
         };
-        record.verdict = last_verdict(appended, role).unwrap_or_default();
+        let mut verdict = last_verdict(appended, role);
+        if verdict.is_none() && cli != "fake" {
+            // Some CLIs run checkers in read-only sandboxes (Claude tools list,
+            // Codex sandbox_mode=read-only, Antigravity tool allowlist), so the
+            // checker returns its report/verdict in stdout instead of editing
+            // the handoff. Persist its own output tail so shared memory + gate
+            // still work without granting those roles code-write access.
+            if let Ok(raw_log) = std::fs::read_to_string(&log_path) {
+                let cleaned = strip_ansi(&raw_log);
+                if let Some(v) = last_verdict(&cleaned, role) {
+                    let (heading, label) = match role {
+                        "qa" => ("## QA report", "QA:"),
+                        "security" => ("## Security report", "SECURITY:"),
+                        "reviewer" => ("## Review", "REVIEW:"),
+                        _ => ("## Report", "VERDICT:"),
+                    };
+                    let tail = tail_bytes(&cleaned, 24 * 1024).trim();
+                    if !tail.is_empty() {
+                        let section = format!(
+                            "\n\n{} (captured from {} output; read-only sandbox)\n\n{}\n\n{} {}\n",
+                            heading, cli, tail, label, v
+                        );
+                        if adapters::append_handoff(&opts.project, &opts.slug, &section).is_ok() {
+                            progress(&format!(
+                                "[orch] note: {} could not write the handoff; captured its report + verdict from output\n",
+                                cli
+                            ));
+                            verdict = Some(v);
+                        }
+                    }
+                }
+            }
+        }
+        record.verdict = verdict.unwrap_or_default();
     }
     meta.steps.push(record);
     write_meta(&opts.project, meta);
@@ -649,35 +683,86 @@ pub fn run(opts: &RunOptions, progress: &dyn Fn(&str)) -> RunMeta {
 
 pub fn init_project(project: &Path) -> Vec<String> {
     let mut actions = Vec::new();
+
+    // Install the full team-agent scaffold (OpenCode/Claude/Codex/Antigravity
+    // agents, commands, skills, team docs/scripts, AGENTS.md, opencode.jsonc)
+    // from the embedded snapshot so real role agents work immediately.
+    let (created, skipped, refused) = crate::team::install(project);
+    actions.push(format!(
+        "team scaffold: {} created, {} kept (existing), {} refused (symlink/write error)",
+        created, skipped, refused
+    ));
+    if created > 0 {
+        actions.push("  agents: .opencode/agents/*.md + .claude/.codex/.agents adapters, 7 commands, 4 skills".to_string());
+        actions.push("  rules/docs: AGENTS.md, opencode.jsonc, docs/process/workflow.md, docs/handoffs/HANDOFF_TEMPLATE.md".to_string());
+        actions.push("  scripts: scripts/orchestrate.py, scripts/sync-adapters.py (team template snapshot)".to_string());
+    }
+
+    // Defensive fallback if the embedded snapshot ever lacks core files.
     let mk = |rel: &str, content: &str, actions: &mut Vec<String>| {
         let path = project.join(rel);
         if path.exists() {
-            actions.push(format!("skip (exists): {}", rel));
-        } else {
-            if let Some(parent) = path.parent() {
-                let _ = std::fs::create_dir_all(parent);
-            }
-            let _ = std::fs::write(&path, content);
-            actions.push(format!("created: {}", rel));
+            return;
         }
+        if let Some(parent) = path.parent() {
+            let _ = std::fs::create_dir_all(parent);
+        }
+        let _ = std::fs::write(&path, content);
+        actions.push(format!("created fallback: {}", rel));
     };
     mk("docs/plans/.gitkeep", "# Plans live here: docs/plans/<task-slug>.md\n", &mut actions);
     mk("docs/handoffs/HANDOFF_TEMPLATE.md", HANDOFF_TEMPLATE, &mut actions);
-    mk("AGENTS.md", "# Project agent rules\n\nWorkflow: planner -> dev -> qa -> security -> reviewer -> human approves PR.\nShared memory between tools/agents: docs/plans/<task>.md and docs/handoffs/<task>.md - read them before acting, update the handoff before finishing.\nNo secrets in git. Never push/deploy without human approval.\n", &mut actions);
-    // .gitignore: ensure local state ignored (append if present, create if missing gets the lines too)
+    mk(
+        "AGENTS.md",
+        "# Project agent rules\n\nWorkflow: planner -> dev -> qa -> security -> reviewer -> human approves PR.\nShared memory between tools/agents: docs/plans/<task>.md and docs/handoffs/<task>.md - read them before acting, update the handoff before finishing.\nNo secrets in git. Never push/deploy without human approval.\n",
+        &mut actions,
+    );
+
+    // .gitignore: ensure local state + secret-shaped files stay ignored.
+    const REQUIRED_IGNORES: &[&str] = &[
+        ".orchestra/",
+        ".env.local",
+        ".env",
+        ".env.*",
+        "!.env.example",
+        "*.key",
+        "*.pem",
+        "__pycache__/",
+        "*.log",
+        "node_modules/",
+        ".orchestrator/",
+        ".claude/settings.json",
+        ".claude/settings.local.json",
+        ".agents/mcp_config.json",
+        ".codex/auth.json",
+        ".npmrc",
+        ".netrc",
+        "*.tfstate",
+        "id_rsa*",
+        "*.p12",
+        "*.pfx",
+        "credentials*.json",
+    ];
     let gi = project.join(".gitignore");
-    let want = ".orchestra/\n.env.local\n";
+    let is_symlink = std::fs::symlink_metadata(&gi)
+        .map(|m| m.file_type().is_symlink())
+        .unwrap_or(false);
+    if is_symlink {
+        actions.push("refused: .gitignore is a symlink (not modifying)".to_string());
+        return actions;
+    }
     match std::fs::read_to_string(&gi) {
         Ok(existing) => {
             // Each required line is ensured independently (audit CI-5):
-            // a file containing only ".orchestra/" must still gain ".env.local".
+            // a file containing only ".orchestra/" must still gain the rest.
             let present: Vec<&str> = existing.lines().map(|l| l.trim()).collect();
-            let missing: Vec<&str> = [".orchestra/", ".env.local"]
-                .into_iter()
+            let missing: Vec<&str> = REQUIRED_IGNORES
+                .iter()
+                .copied()
                 .filter(|line| !present.contains(line))
                 .collect();
             if missing.is_empty() {
-                actions.push("skip (exists): .gitignore already ignores .orchestra/ + .env.local".to_string());
+                actions.push("skip (exists): .gitignore already covers orchestra/secret patterns".to_string());
             } else {
                 if let Ok(mut f) = OpenOptions::new().append(true).open(&gi) {
                     if !existing.is_empty() && !existing.ends_with('\n') {
@@ -691,7 +776,9 @@ pub fn init_project(project: &Path) -> Vec<String> {
             }
         }
         Err(_) => {
-            let _ = std::fs::write(&gi, want);
+            let mut body = REQUIRED_IGNORES.join("\n");
+            body.push('\n');
+            let _ = std::fs::write(&gi, body);
             actions.push("created: .gitignore".to_string());
         }
     }

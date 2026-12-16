@@ -201,14 +201,17 @@ pub fn agent_name_for_role(role: &str) -> &'static str {
 pub fn build_prompt(role: &str, task: &str, slug: &str, extra: &str) -> String {
     let plan = format!("docs/plans/{}.md", slug);
     let handoff = format!("docs/handoffs/{}.md", slug);
-    let base = format!("Task: {}\nPlan file: {}\nHandoff file: {}\nRead AGENTS.md first. ", task, plan, handoff);
+    let base = format!(
+        "Task: {}\nPlan file: {}\nHandoff file: {}\nRead AGENTS.md first. Run allowlisted shell commands one per call (no &&, ;, |). ",
+        task, plan, handoff
+    );
     let body = match role {
         "planner" => format!("Explore the code and write the plan to {} (acceptance criteria, files to touch/do-not-touch, exact test commands, risks).", plan),
-        "dev" => format!("Implement {} on a task branch. Add/update tests for every acceptance criterion, run the plan's test commands, and update {} with real results. Do not push.", plan, handoff),
-        "qa" => format!("Run the real test commands for every acceptance criterion, probe edge/error paths, and append your QA report ending with 'QA: PASS' or 'QA: FAIL' to {}.", handoff),
-        "security" => format!("Audit the git diff for secrets, vulnerable dependencies, injection, and broken authN/authZ. Append the report ending with 'SECURITY: PASS' or 'SECURITY: FAIL' to {}. Never print actual secret values.", handoff),
-        "reviewer" => format!("Review the git diff against {}. Append findings ending with 'REVIEW: APPROVE' or 'REVIEW: REQUEST CHANGES' to {}.", plan, handoff),
-        "summary" => format!("Summarize for a human PR decision in {}: criteria met/unmet, test results, QA/security/review verdicts, remaining risks, and the exact commands a human should run to push and open the PR. Do not push or deploy.", handoff),
+        "dev" => format!("Implement {} on a task branch and commit the changes there. Add/update tests for every acceptance criterion, run the plan's test commands, and update {} with real results. Do not push.", plan, handoff),
+        "qa" => format!("Run the real test commands for every acceptance criterion, probe edge/error paths, and append your QA report to {} ending with the verdict line `QA: PASS` for pass or `QA: FAIL` for fail. The verdict line must be in that handoff file (the gate reads the file, not your reply). If your sandbox cannot write files, return the complete report ending with the verdict line in your final reply.", handoff),
+        "security" => format!("Audit the git diff for secrets, vulnerable dependencies, injection, and broken authN/authZ. Append the report to {} ending with the verdict line `SECURITY: PASS` for pass or `SECURITY: FAIL` for fail; the gate reads the handoff file. Never print actual secret values. If your sandbox cannot write files, return the complete report ending with the verdict line in your final reply.", handoff),
+        "reviewer" => format!("Review the git diff against {}. Append findings to {} ending with the verdict line `REVIEW: APPROVE` or `REVIEW: REQUEST CHANGES`; the gate reads the handoff file. If your sandbox cannot write files, return the complete report ending with the verdict line in your final reply.", plan, handoff),
+        "summary" => format!("Summarize for a human PR decision in {}: criteria met/unmet, test results, QA/security/review verdicts, remaining risks, and the exact commands a human should run to push and open the PR. Do not invent or rewrite other agents' verdicts; report a missing verdict as missing. Do not push or deploy.", handoff),
         _ => base.clone(),
     };
     let mut prompt = format!("{}{}", base, body);
@@ -320,7 +323,7 @@ fn safe_fake_path(project: &Path, rel: &str) -> Result<PathBuf, String> {
     Ok(target)
 }
 
-fn append_handoff(project: &Path, slug: &str, section: &str) -> Result<(), String> {
+pub(crate) fn append_handoff(project: &Path, slug: &str, section: &str) -> Result<(), String> {
     let path = safe_fake_path(project, &format!("docs/handoffs/{}.md", slug))?;
     if let Some(parent) = path.parent() {
         std::fs::create_dir_all(parent).map_err(|e| e.to_string())?;

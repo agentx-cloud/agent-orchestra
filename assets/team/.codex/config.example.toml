@@ -1,0 +1,15 @@
+# Codex custom OpenAI-compatible (Responses API) gateway.
+# IMPORTANT: copy/merge this into your USER-level ~/.codex/config.toml
+# (%USERPROFILE%\.codex\config.toml on Windows). Project-level
+# .codex/config.toml ignores model_provider/model_providers/openai_base_url.
+# Put model + model_provider BEFORE the [model_providers.…] table.
+# The key itself goes in the env var named by env_key - never in this file.
+
+model = "your-model-id-on-the-gateway"
+model_provider = "team-gateway"
+
+[model_providers.team-gateway]
+name = "Team Gateway (OpenAI-compatible, Responses)"
+base_url = "https://gateway.example.com/v1"
+env_key = "TEAM_API_KEY"
+wire_api = "responses"

@@ -2,6 +2,7 @@ mod adapters;
 mod config;
 mod engine;
 mod server;
+mod team;
 mod util;
 
 use std::collections::{HashMap, HashSet};
@@ -13,7 +14,8 @@ planner -> dev -> QA -> security -> reviewer pipeline and human gates.
 
 Usage:
   orchestra doctor [--project DIR]
-  orchestra init [--project DIR]
+  orchestra init [--project DIR]     (installs the full team scaffold: role agents,
+                                     commands, skills, AGENTS.md, opencode.jsonc, adapters)
   orchestra run "<task>" [--project DIR] [--assign ROLE=CLI]... [--fake]
       [--model provider/model#variant] [--from-step planner|dev|qa|security|reviewer|summary]
       [--fix-rounds N] [--timeout SEC] [--skip-summary] [--dry-run]
@@ -121,6 +123,16 @@ fn cmd_doctor(parsed: &Parsed) -> i32 {
     }
     for ep in &endpoints {
         println!("  {:<10} {} (key env: {}, model: {}, kind: {})", ep.cli, ep.base_url, ep.api_key_env, ep.model, ep.kind);
+    }
+    let role_agents = ["planner", "dev", "qa", "security", "reviewer", "lead", "orchestrator"];
+    let present = role_agents.iter().filter(|r| project.join(".opencode/agents").join(format!("{}.md", r)).is_file()).count();
+    if present == role_agents.len() {
+        println!("\nTeam scaffold: OK ({} OpenCode role agents + Claude/Codex/Antigravity adapters installed)", role_agents.len());
+    } else {
+        println!(
+            "\nTeam scaffold: MISSING/partial ({}/{} OpenCode role agents in {}) - run: orchestra init --project {}",
+            present, role_agents.len(), project.join(".opencode/agents").display(), project.display()
+        );
     }
     0
 }

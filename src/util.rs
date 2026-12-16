@@ -109,6 +109,31 @@ pub fn extract_json_u64(text: &str, key: &str) -> u64 {
 }
 
 /// Last verdict of a gated role in handoff text: QA: PASS/FAIL etc.
+/// True when the verdict occurrence at `pos..end` is part of a template or
+/// prompt placeholder: `QA: PASS | FAIL`, `QA: PASS or FAIL`,
+/// `REVIEW: APPROVE / REQUEST CHANGES`, `` `QA: PASS` or `QA: FAIL` ``,
+/// `**QA: PASS** | **QA: FAIL**`, etc.
+fn starts_alternative(s: &str) -> bool {
+    s.starts_with('|') || s.starts_with('/') || s.starts_with("or ")
+}
+
+fn trim_verdict_punct(s: &str) -> &str {
+    s.trim_matches(|c: char| matches!(c, '*' | '`' | '\'' | '"' | '_'))
+}
+
+fn verdict_placeholder(text: &str, pos: usize, end: usize) -> bool {
+    // Looking forward: "... | FAIL", "... / REQUEST CHANGES", "... or FAIL".
+    let after = &text[end..];
+    let t = after.trim_start();
+    if starts_alternative(t) || starts_alternative(trim_verdict_punct(t).trim_start()) {
+        return true;
+    }
+    // Looking backward: second alternative of a list ("... or `QA: FAIL`").
+    let before = &text[..pos];
+    let b = trim_verdict_punct(before.trim_end()).trim_end();
+    b.ends_with(" or") || b.ends_with('|') || b.ends_with('/')
+}
+
 pub fn last_verdict(text: &str, role: &str) -> Option<String> {
     let (label, values): (&str, &[&str]) = match role {
         "qa" => ("QA:", &["PASS", "FAIL"]),
@@ -123,20 +148,67 @@ pub fn last_verdict(text: &str, role: &str) -> Option<String> {
             let mut start = 0usize;
             while let Some(rel) = text[start..].find(&needle) {
                 let pos = start + rel;
-                let after = &text[pos + needle.len()..];
-                let placeholder = after.starts_with(" |")
-                    || after.starts_with('|')
-                    || after.starts_with("/FAIL")
-                    || after.starts_with("/PASS")
-                    || after.starts_with(" or ");
-                if !placeholder && best.map_or(true, |(p, _)| pos > p) {
+                let end = pos + needle.len();
+                if !verdict_placeholder(text, pos, end) && best.map_or(true, |(p, _)| pos > p) {
                     best = Some((pos, value));
                 }
-                start = pos + needle.len();
+                start = end;
             }
         }
     }
     best.map(|(_, v)| v.to_string())
+}
+
+/// Remove ANSI CSI/OSC escapes from captured CLI output before persisting it
+/// to the markdown handoff or scanning for a verdict.
+pub fn strip_ansi(input: &str) -> String {
+    let mut out = String::with_capacity(input.len());
+    let mut chars = input.chars().peekable();
+    while let Some(c) = chars.next() {
+        if c != '\x1b' {
+            out.push(c);
+            continue;
+        }
+        match chars.peek().copied() {
+            Some('[') => {
+                chars.next();
+                while let Some(&n) = chars.peek() {
+                    chars.next();
+                    if ('@'..='~').contains(&n) {
+                        break;
+                    }
+                }
+            }
+            Some(']') => {
+                chars.next();
+                while let Some(n) = chars.next() {
+                    if n == '\x07' {
+                        break;
+                    }
+                    if n == '\x1b' && chars.peek() == Some(&'\\') {
+                        chars.next();
+                        break;
+                    }
+                }
+            }
+            _ => {
+                chars.next();
+            }
+        }
+    }
+    out
+}
+
+/// Last `max` bytes of `s`, adjusted to a UTF-8 char boundary.
+pub fn tail_bytes(s: &str, max: usize) -> &str {
+    if s.len() <= max {
+        return s;
+    }
+    let mut start = s.len() - max;
+    while start < s.len() && !s.is_char_boundary(start) {
+        start += 1;
+    }
+    &s[start..]
 }
 
 pub fn verdict_passed(_role: &str, verdict: Option<&str>) -> bool {
@@ -420,8 +492,34 @@ mod tests {
         // placeholders must never count as a verdict
         assert_eq!(last_verdict("QA: PASS | FAIL", "qa"), None);
         assert_eq!(last_verdict("QA: PASS | FAIL\nQA: FAIL", "qa").as_deref(), Some("FAIL"));
+        assert_eq!(last_verdict("REVIEW: APPROVE / REQUEST CHANGES", "reviewer"), None);
+        assert_eq!(last_verdict("REVIEW: APPROVE or REQUEST CHANGES", "reviewer"), None);
+        assert_eq!(
+            last_verdict("`REVIEW: APPROVE` or `REVIEW: REQUEST CHANGES`", "reviewer"),
+            None
+        );
+        assert_eq!(
+            last_verdict("'REVIEW: APPROVE' or 'REVIEW: REQUEST CHANGES'", "reviewer"),
+            None
+        );
+        assert_eq!(last_verdict("**QA: PASS**", "qa").as_deref(), Some("PASS"));
+        assert_eq!(last_verdict("**QA: PASS** | **QA: FAIL**", "qa"), None);
+        assert_eq!(
+            last_verdict("placeholder REVIEW: APPROVE / REQUEST CHANGES\nREVIEW: REQUEST CHANGES", "reviewer")
+                .as_deref(),
+            Some("REQUEST CHANGES")
+        );
         assert!(verdict_passed("qa", Some("PASS")));
         assert!(!verdict_passed("qa", Some("FAIL")));
+    }
+
+    #[test]
+    fn ansi_and_tail_helpers() {
+        assert_eq!(strip_ansi("\x1b[31mQA: FAIL\x1b[0m\n"), "QA: FAIL\n");
+        assert_eq!(strip_ansi("plain"), "plain");
+        assert_eq!(tail_bytes("abcdef", 3), "def");
+        assert_eq!(tail_bytes("ééé", 5), "éé");
+        assert_eq!(tail_bytes("short", 99), "short");
     }
 
     #[test]
