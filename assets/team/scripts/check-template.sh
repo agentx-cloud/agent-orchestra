@@ -12,13 +12,14 @@ REQUIRED=(
   docs/models.md docs/integrations.md
   .opencode/agents/lead.md .opencode/agents/planner.md .opencode/agents/dev.md
   .opencode/agents/qa.md .opencode/agents/security.md .opencode/agents/reviewer.md
-  .opencode/agents/devops.md .opencode/agents/docs.md
+  .opencode/agents/devops.md .opencode/agents/docs.md .opencode/agents/orchestrator.md
   .opencode/commands/plan.md .opencode/commands/dev.md .opencode/commands/qa.md
   .opencode/commands/security.md .opencode/commands/review.md .opencode/commands/ship.md
   .agents/skills/planning-and-handoffs/SKILL.md
   .agents/skills/qa-testing/SKILL.md
   .agents/skills/secure-coding/SKILL.md
   .agents/skills/code-review/SKILL.md
+  .agents/skills/in-session-orchestration/SKILL.md
   scripts/sync-adapters.py scripts/check-template.sh scripts/import-claude-skills.sh
   scripts/orchestrate.py scripts/orchestrate.sh
   docs/orchestrator.md docs/providers-endpoints.md

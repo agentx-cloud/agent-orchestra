@@ -50,7 +50,7 @@ Google's agent CLI (successor surface to Gemini CLI). Verified against
 
 Install/sign-in: follow <https://antigravity.google/docs/install> on the
 pilot machine, then run `/agy-customizations` inside a repo checkout of this
-template and confirm the 4 skills + 8 agents appear.
+template and confirm the 5 skills + 9 agents appear.
 
 ## DSH — DeepSeek Harness (optional)
 

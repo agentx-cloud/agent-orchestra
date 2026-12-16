@@ -693,7 +693,7 @@ pub fn init_project(project: &Path) -> Vec<String> {
         created, skipped, refused
     ));
     if created > 0 {
-        actions.push("  agents: .opencode/agents/*.md + .claude/.codex/.agents adapters, 7 commands, 4 skills".to_string());
+        actions.push("  agents: .opencode/agents/*.md + .claude/.codex/.agents adapters, 7 commands, 5 skills".to_string());
         actions.push("  rules/docs: AGENTS.md, opencode.jsonc, docs/process/workflow.md, docs/handoffs/HANDOFF_TEMPLATE.md".to_string());
         actions.push("  scripts: scripts/orchestrate.py, scripts/sync-adapters.py (team template snapshot)".to_string());
     }

@@ -13,7 +13,9 @@ unless the user explicitly asks you to switch to dev work.
 
 Operating rules:
 1. Read `AGENTS.md`, `docs/process/workflow.md`, and the current task's
-   `docs/plans/<task>.md` + `docs/handoffs/<task>.md` first.
+   `docs/plans/<task>.md` + `docs/handoffs/<task>.md` first. Load the
+   `in-session-orchestration` skill when running the full pipeline by
+   delegating to subagents in this session.
 2. If no plan exists, delegate to the `planner` subagent and wait for the plan.
    Do not start implementation without acceptance criteria.
 3. Delegate in order: `dev` implements -> `qa` verifies -> `security` reviews

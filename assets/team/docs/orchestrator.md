@@ -1,4 +1,18 @@
-# Orchestrator — inside the CLI, direct
+# Orchestrator — in-session default, headless opt-in
+
+There are two orchestration modes; do not mix them in one task.
+
+- **In-session (default):** one parent agent (lead/orchestrator) delegates
+  every role to a nested subagent in the same CLI session. Load the
+  `in-session-orchestration` skill. This works in OpenCode, Claude Code,
+  Codex, and Antigravity. In Codex, project role agents are discovered from
+  `.codex/agents/*.toml` and skills from `.agents/skills/`, so normal task
+  input starts the pipeline without a wrapper command.
+- **Headless (this doc, optional):** `scripts/orchestrate.py` starts
+  external CLI processes for unattended/CI runs. Use it only when the user
+  explicitly asks for unattended execution.
+
+The rest of this page documents the headless mode.
 
 `scripts/orchestrate.py` is a real program (not just a prompt) that drives
 the pipeline **directly in the OpenCode CLI** with headless runs:

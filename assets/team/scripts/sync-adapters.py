@@ -49,8 +49,8 @@ AGY_TOOLS = {
     "docs": ["read_file", "edit_file", "write_file", "send_message"],
 }
 AGY_SKILLS = {
-    "lead": ["skills/planning-and-handoffs"],
-    "orchestrator": ["skills/planning-and-handoffs"],
+    "lead": ["skills/planning-and-handoffs", "skills/in-session-orchestration"],
+    "orchestrator": ["skills/planning-and-handoffs", "skills/in-session-orchestration"],
     "planner": ["skills/planning-and-handoffs"],
     "dev": ["skills/secure-coding"],
     "qa": ["skills/qa-testing"],

@@ -50,11 +50,16 @@ orchestra serve                               # dashboard + API on 127.0.0.1:876
 [`team-agent-template`](https://github.com/agentx-cloud/team-agent-template)
 standard into the project (never overwriting existing files): 9 OpenCode role
 agents (planner, dev, qa, security, reviewer, lead, orchestrator, devops,
-docs), 7 commands, 4 shared skills, Claude/Codex/Antigravity adapters,
+docs), 7 commands, 5 shared skills, Claude/Codex/Antigravity adapters,
 `AGENTS.md`, `opencode.jsonc`, shared workflow docs, `.gitignore` protections,
 and the team scripts. Real runs therefore work immediately with OpenCode
 (`opencode run --agent <role>`); Claude/Codex/`agy` adapters are installed too
 (their headless flag shapes remain experimental — verify `<cli> --help`).
+
+The scaffold also includes the **`in-session-orchestration`** skill: inside
+OpenCode/Claude/Codex, a normal task input can run all roles as native
+subagents inside one parent agent (no wrapper command). `orchestra run` is
+the separate headless/CI control-plane mode driving external CLIs.
 The chosen CLI must be **installed and signed in** on that machine
 (`opencode auth login`, `claude auth login`, `codex login`, `agy` sign-in…).
 

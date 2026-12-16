@@ -14,6 +14,7 @@ model: inherit
 commandExecutionPolicy: sandbox
 skills: [
   - skills/planning-and-handoffs
+  - skills/in-session-orchestration
 ]
 ---
 
@@ -30,7 +31,9 @@ Claude `Agent` tool / `@<agent>`, Codex subagents, Antigravity
 
 Operating rules:
 1. Read `AGENTS.md`, `docs/process/workflow.md`, and load the
-   `planning-and-handoffs` skill. Derive/confirm the task slug.
+   `planning-and-handoffs` + `in-session-orchestration` skills. Follow
+   `in-session-orchestration` for the delegation, gate, and fallback protocol.
+   Derive/confirm the task slug.
 2. Delegate in order, waiting for each result:
    - `planner` -> writes `docs/plans/<task>.md`. No plan, no dev.
    - `dev` -> implements on a task branch, runs tests, updates the handoff.

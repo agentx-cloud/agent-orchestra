@@ -5,8 +5,10 @@ agent: orchestrator
 
 Orchestrate this task end-to-end, natively in this CLI: $ARGUMENTS
 
-You are the orchestrator agent. Delegate with this CLI's own subagent
-mechanism, in order: planner (plan in docs/plans/) -> dev (implement + tests)
+You are the orchestrator agent. Load the `in-session-orchestration` skill
+and follow it: all roles run as subagents inside this session (no external
+CLI processes). Delegate with this CLI's own subagent mechanism, in order:
+planner (plan in docs/plans/) -> dev (implement + tests)
 -> qa (QA verdict) -> security (SECURITY verdict) -> reviewer (REVIEW
 verdict). Enforce the gates in AGENTS.md: on any FAIL / REQUEST CHANGES,
 send the exact findings back to dev and re-run the failed check. Keep

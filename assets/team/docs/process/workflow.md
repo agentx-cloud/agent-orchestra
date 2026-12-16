@@ -18,6 +18,20 @@ and summarized in `AGENTS.md` for the other tools.
 Fix loop: any FAIL / REQUEST CHANGES goes back to `dev` with the exact
 findings, then only the failed step re-runs (plus a final reviewer pass).
 
+## Who receives the request
+
+A multi-step task with no named role starts in `lead`/`orchestrator` and runs
+as **agents inside one agent**: the parent delegates planner -> dev -> qa ->
+security -> reviewer to nested subagents in the same session, using the
+`in-session-orchestration` skill. A single-role request goes directly to that
+role. This applies in OpenCode, Claude Code, Codex, and Antigravity; Codex
+discovers the role agents from `.codex/agents/*.toml` and the skills from
+`.agents/skills/`, so normal input is enough — no separate wrapper command.
+
+Headless/CI mode is different: `scripts/orchestrate.py` or `orchestra run`
+starts external CLI processes. Use it only when the user explicitly asks for
+unattended/CI execution; do not mix it with in-session delegation.
+
 ## Branch / worktree rule
 
 One task = one branch (or worktree). Never commit feature work to `main`.

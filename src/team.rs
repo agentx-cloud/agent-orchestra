@@ -102,6 +102,8 @@ mod tests {
             ".opencode/agents/orchestrator.md",
             ".opencode/commands/orchestrate.md",
             ".agents/skills/qa-testing/SKILL.md",
+            ".agents/skills/in-session-orchestration/SKILL.md",
+            ".claude/skills/in-session-orchestration/SKILL.md",
             ".claude/agents/reviewer.md",
             ".codex/agents/qa.toml",
             ".agents/agents/security.md",
@@ -110,7 +112,7 @@ mod tests {
         ] {
             assert!(file(rel).is_some(), "missing embedded team file: {}", rel);
         }
-        assert!(TEAM_FILES.len() >= 70);
+        assert!(TEAM_FILES.len() >= 76);
     }
 
     #[test]

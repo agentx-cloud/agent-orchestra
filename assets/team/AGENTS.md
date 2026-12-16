@@ -37,18 +37,54 @@ The shared memory is files in git:
 Every agent must read the plan + handoff for the current task before acting,
 and update the handoff before finishing. Use `docs/handoffs/HANDOFF_TEMPLATE.md`.
 
-## Orchestrator (direct in CLI)
+## Routing: where an input goes
 
-`python3 scripts/orchestrate.py "<task>"` runs plan → dev → qa → security →
-reviewer → summary directly via headless OpenCode CLI
-(`opencode run --agent <role>`), enforces the QA/SECURITY/REVIEW verdict
-gates with a dev fix-loop, loads endpoint keys from the git-ignored
-`.env.local`, and **never** pushes/deploys/merges. See
-`docs/orchestrator.md`. If the Rust `orchestra` control plane is installed,
-`orchestra run "<task>"` drives the same role agents with the same gates
-(`orchestra init` scaffolds this whole template into a project). Custom
-OpenAI-compatible / Anthropic endpoints are native per-tool config — see
-`docs/providers-endpoints.md`.
+| The user asks for... | Start with |
+|---|---|
+| a feature/fix/task end-to-end, or "orchestrate this" | `lead`/`orchestrator` + `in-session-orchestration` |
+| a plan or design only | `planner` |
+| implementation of an approved plan | `dev` |
+| tests/verification/regression check | `qa` |
+| a security audit | `security` |
+| a diff review before PR | `reviewer` |
+| CI, containers, infra, release | `devops` |
+| README/docs/changelog | `docs` |
+
+If a multi-step task arrives **without** a named role, default to the
+lead/orchestrator and run the full workflow. Do not wait for a slash
+command. Single-role requests go straight to that role.
+
+## Orchestrator: all agents inside one agent (default)
+
+The default orchestration mode is **in-session**: one parent agent (the
+lead or `orchestrator`) delegates every role to its own subagent in the
+current CLI session, then enforces the QA/SECURITY/REVIEW gates from the
+handoff. Load the `in-session-orchestration` skill for the full protocol.
+Tool mapping:
+
+| Tool | How the parent delegates |
+|---|---|
+| OpenCode (CLI/Desktop/VS Code) | `subagent` tool → `.opencode/agents/<role>.md` |
+| Claude Code | `Agent` tool / `@<role>` → `.claude/agents/<role>.md` |
+| Codex CLI | native subagents → `.codex/agents/<role>.toml` |
+| Antigravity (`agy`) | `invoke_subagent` → `.agents/agents/<role>.md` |
+| DSH | profile subagents if available; otherwise stop and name the missing role |
+
+Codex specifically: current Codex releases discover project custom agents
+from `.codex/agents/*.toml` and skills from `.agents/skills/`, and will
+delegate when `AGENTS.md` or a skill asks for it. So a normal task input in
+Codex should start the in-session pipeline, not a separate script. If a
+required role is not available, stop and report which one — never silently
+role-play it yourself.
+
+Headless/CI (optional, not the default): `python3 scripts/orchestrate.py
+"<task>"` runs the same pipeline via external headless OpenCode CLI
+processes, enforces the gates with a dev fix-loop, loads `.env.local`, and
+**never** pushes/deploys/merges. See `docs/orchestrator.md`. If the Rust
+`orchestra` control plane is installed, `orchestra run "<task>"` drives the
+same roles with the same gates (`orchestra init` scaffolds this whole
+template into a project). Custom OpenAI-compatible / Anthropic endpoints
+are native per-tool config — see `docs/providers-endpoints.md`.
 
 ## Hard rules
 
